@@ -60,13 +60,8 @@ RSpec.describe 'ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaS
     end
   end
 
-  describe 'schema dump round-trip' do
-    it 're-emits global: true so schema.rb is not lossy' do
-      pending 'schema_dumper: round-trip GLOBAL'
-      # load golden schema -> dump -> reload -> spanning indexes identical
-      raise 'not implemented'
-    end
-  end
+  # The schema-dump round-trip (the load-bearing feature) executes against a real fork,
+  # so it lives in spec/integration/schema_dump_round_trip_spec.rb (:progresql-tagged).
 
   describe 'global primary key on create_table' do
     it 'emits a table-level PRIMARY KEY (id) GLOBAL — not an inline column PK' do

@@ -13,11 +13,20 @@ module ActiveRecord
         # Target: introspect spanning indexes from ProgreSQL's catalogs / pg_index flags
         # and emit `global: true` on the corresponding index / primary-key lines, so a
         # dump → load cycle reproduces the exact spanning placement.
+        # Re-emits `global: true` on dumped index and primary-key lines, so a spanning
+        # ProgreSQL schema survives `db:schema:dump` and `schema.rb` stays canonical (no
+        # forced fallback to structure.sql).
+        #
+        # The introspection side (recovering the flag) lives in SchemaStatements#indexes and
+        # #table_options; this module is purely the dumper-output side. Prepended onto
+        # ActiveRecord::SchemaDumper (where #index_parts lives).
         module SchemaDumper
-          # TODO(agent): detect spanning (GLOBAL) indexes during introspection.
-          # TODO(agent): emit `global: true` on the dumped index/primary_key lines.
-          # TODO(agent): round-trip test — build from db/structure.sql, dump, reload,
-          #   assert the spanning indexes survive identically.
+          # `t.index` (indexes_in_create) and `add_index` (indexes) both render through here.
+          def index_parts(index)
+            parts = super
+            parts << 'global: true' if index.respond_to?(:global?) && index.global?
+            parts
+          end
         end
       end
     end

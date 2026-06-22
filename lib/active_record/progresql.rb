@@ -61,6 +61,8 @@ ActiveSupport.on_load(:active_record) do
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaCreation)
   ActiveRecord::ConnectionAdapters::PostgreSQL::TableDefinition
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::TableDefinition)
+  ActiveRecord::SchemaDumper
+    .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaDumper)
 end
 
 require_relative 'progresql/railtie' if defined?(Rails::Railtie)

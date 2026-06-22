@@ -55,11 +55,12 @@ module ActiveRecord
           # here: (1) `pg_get_indexdef` appends the ` GLOBAL` keyword, which AR's \z-anchored
           # parse regex can't consume — the match fails and `expressions` comes back nil
           # ("undefined method 'scan' for nil"); (2) a GLOBAL index's key is padded with an
-          # internal partseq discriminator column that reconstructs to a blank name.
+          # internal partseq discriminator column with no usable name.
           #
           # Only the fork path is reimplemented (mirrors ActiveRecord 8.1's #indexes —
           # re-sync on AR upgrades); vanilla PostgreSQL falls straight through to super.
-          # The three deltas from stock are marked PROGRESQL below.
+          # The deltas from stock are marked PROGRESQL below; user columns come from the
+          # blessed pg_index_global_columns() so we don't couple to the padding layout.
           def indexes(table_name)
             return super unless progresql?
 
@@ -73,7 +74,8 @@ module ActiveRecord
                                 SELECT pg_get_indexdef(d.indexrelid, k + 1, true)
                                 FROM generate_subscripts(d.indkey, 1) AS k
                                 ORDER BY k
-                              ) AS columns
+                              ) AS columns,
+                              pg_index_global_columns(d.indexrelid) AS user_columns
               FROM pg_class t
               INNER JOIN pg_index d ON t.oid = d.indrelid
               INNER JOIN pg_class i ON d.indexrelid = i.oid
@@ -94,11 +96,16 @@ module ActiveRecord
               valid = row[5]
               # PROGRESQL: blessed predicate for "is this index GLOBAL".
               global = ActiveModel::Type::Boolean.new.cast(row[6])
-              # PROGRESQL: reject the blank entry produced by a GLOBAL index's internal
-              # partseq discriminator column (no-op for plain indexes).
-              columns = decode_string_array(row[7])
-                        .map { |c| unquote_pg_identifier(c) }
-                        .reject(&:blank?)
+              # PROGRESQL: take the user-facing columns from the blessed pg_index_global_columns
+              # (which excludes the GLOBAL index's internal partseq discriminator); it's NULL
+              # for expression keys, so fall back to AR's per-column reconstruction there.
+              user_columns = decode_string_array(row[8]) if row[8].present?
+              columns =
+                if user_columns.present?
+                  user_columns.map { |c| unquote_pg_identifier(c) }
+                else
+                  decode_string_array(row[7]).map { |c| unquote_pg_identifier(c) }
+                end
 
               # PROGRESQL: tolerate the trailing GLOBAL keyword (WHERE made non-greedy so it
               # doesn't swallow it); the keyword itself is captured-and-ignored — `global`
@@ -150,6 +157,55 @@ module ActiveRecord
           # option validation would reject the unknown key.
           def valid_primary_key_options
             super + [:global]
+          end
+
+          # GLOBAL-aware primary-key introspection. Stock #primary_keys joins pg_attribute on
+          # `attnum = ANY(indkey)`, which on a GLOBAL PK also matches the internal partseq
+          # discriminator (a negative attnum that resolves to the `tableoid` system column),
+          # yielding a bogus composite like ["id", "tableoid"]. For a global PK we take the
+          # real user columns from pg_index_global_columns(conindid); otherwise fall through.
+          def primary_keys(table_name)
+            return super unless progresql?
+
+            scope = quoted_scope(table_name)
+            user_columns = query_values(<<~SQL, 'SCHEMA')
+              SELECT unnest(pg_index_global_columns(con.conindid))
+              FROM pg_constraint con
+              JOIN pg_class t ON t.oid = con.conrelid
+              JOIN pg_namespace n ON n.oid = t.relnamespace
+              WHERE con.contype = 'p'
+                AND pg_index_is_global(con.conindid)
+                AND t.relname = #{scope[:name]}
+                AND n.nspname = #{scope[:schema]}
+            SQL
+
+            user_columns.presence || super
+          end
+
+          # True when the table's primary key is a GLOBAL spanning constraint. Resolves the
+          # PK's backing index via pg_constraint.conindid and asks the blessed predicate.
+          def primary_key_global?(table_name)
+            return false unless progresql?
+
+            scope = quoted_scope(table_name)
+            query_value(<<~SQL, 'SCHEMA') == true
+              SELECT coalesce(pg_index_is_global(con.conindid), false)
+              FROM pg_constraint con
+              JOIN pg_class t ON t.oid = con.conrelid
+              JOIN pg_namespace n ON n.oid = t.relnamespace
+              WHERE con.contype = 'p'
+                AND t.relname = #{scope[:name]}
+                AND n.nspname = #{scope[:schema]}
+            SQL
+          end
+
+          # Surface a global primary key as a `create_table … global: true` option so the
+          # schema dumper round-trips it (the dumper renders #table_options on the
+          # create_table line; on reload `global:` is consumed via #valid_primary_key_options).
+          def table_options(table_name)
+            options = super || {}
+            options[:global] = true if primary_key_global?(table_name)
+            options
           end
 
           private

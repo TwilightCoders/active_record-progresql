@@ -1,0 +1,28 @@
+# frozen_string_literal: true
+
+require_relative 'progresql/version'
+
+module ActiveRecord
+  # active_record-progresql — extends ActiveRecord's PostgreSQL adapter to *express* and
+  # *round-trip* ProgreSQL fork features, so schema.rb stays canonical for a ProgreSQL DB:
+  #
+  #   • GLOBAL spanning indexes — true cross-partition / cross-inheritance-child
+  #     PRIMARY KEY / UNIQUE (vanilla PG only enforces per-table / forces the partition
+  #     key into the constraint).
+  #
+  #   • cross-child foreign keys — a FK to an inheritance/partition root that resolves
+  #     into any typed child (vanilla PG FKs apply to a single table only, both sides).
+  #
+  # Composes with active_record-mti (which owns the `inherits:` DSL): MTI provides the
+  # hierarchy; progresql adds the `global:` option on index/PK/unique declarations and —
+  # the load-bearing piece — the schema-dumper round-trip, so the fork features survive
+  # `db:schema:dump` (no forced fallback to schema_format = :sql).
+  #
+  # Golden fixture the DSL must reproduce: claudepilot db/structure.sql
+  # (23 tables / 101 FKs / 3 spanning indexes, progresql-validated).
+  module Progresql
+    class Error < StandardError; end
+  end
+end
+
+require_relative 'progresql/railtie' if defined?(Rails::Railtie)

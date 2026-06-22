@@ -75,11 +75,23 @@ RSpec.describe 'composition with active_record-mti', :progresql do
     expect(schema).to match(/create_table "entity".*do \|t\|\s*\n\s*t\.string "kind"\s*\n\s*end/m)
   end
 
-  # active_record-mti's #inherit_indexes copies a parent's non-PK indexes to the child via
-  # `add_index table, cols, attributes` (positional) — invalid under ActiveRecord 8.1, which
-  # requires keyword options. Until MTI passes `**attributes`, inheriting from a GLOBAL root
-  # that has a spanning index can't be exercised here. (MTI-side; tracked separately.)
-  it 'inherits a spanning index from a GLOBAL root onto the child' do
-    skip 'blocked on active_record-mti AR-8.1 fix (positional add_index in #inherit_indexes)'
+  # active_record-mti's #inherit_indexes copies a parent's non-PK indexes to the child. With
+  # the spanning model, a LOCAL index must be copied (INHERITS doesn't propagate it), but a
+  # GLOBAL index must NOT — it already spans the children. MTI skips global indexes via the
+  # `global?` reader this gem adds to IndexDefinition.
+  it 'copies a LOCAL index from the root to the child but skips the GLOBAL (spanning) one' do
+    conn.create_table(:data, id: :uuid, global: true) do |t|
+      t.string :name
+      t.uuid :tenant
+    end
+    conn.add_index(:data, :name, name: 'idx_data_name_local')
+    conn.add_index(:data, :tenant, unique: true, global: true, name: 'idx_data_tenant_g')
+
+    conn.create_table(:entity, inherits: :data) { |t| t.string :kind }
+
+    child = conn.indexes(:entity)
+    expect(child.map(&:columns)).to include(['name'])   # LOCAL index inherited
+    expect(child.map(&:columns)).not_to include(['tenant']) # GLOBAL spanning index NOT copied
+    expect(child.none?(&:global?)).to be true
   end
 end

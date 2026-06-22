@@ -42,4 +42,12 @@ RSpec.configure do |config|
   config.before(:each, :db) do
     skip 'PostgreSQL connection unavailable' unless PGTestConnection.available?
   end
+
+  # `:progresql` specs execute fork-only DDL (GLOBAL spanning indexes), so they need a
+  # real ProgreSQL build, not vanilla PostgreSQL. Skipped otherwise. Point the suite at a
+  # fork cluster via PGHOST/PGPORT/PGDATABASE to run them.
+  config.before(:each, :progresql) do
+    skip 'PostgreSQL connection unavailable' unless PGTestConnection.available?
+    skip 'requires a ProgreSQL fork build (vanilla PostgreSQL connected)' unless ActiveRecord::Base.connection.progresql?
+  end
 end

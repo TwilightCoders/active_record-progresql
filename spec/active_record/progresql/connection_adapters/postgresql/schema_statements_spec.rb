@@ -86,10 +86,6 @@ RSpec.describe 'ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaS
     end
   end
 
-  describe 'cross-child foreign keys' do
-    it 'a FK to an inheritance root resolves into a typed child (engine-side; no new DSL)' do
-      pending 'integration: cross-child FK via GLOBAL referenced index (requires ProgreSQL)'
-      raise 'not implemented'
-    end
-  end
+  # Cross-child foreign keys are an engine feature needing no gem DSL; proven end-to-end
+  # against a real fork in spec/integration/cross_child_foreign_key_spec.rb (:progresql).
 end

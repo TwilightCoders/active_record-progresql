@@ -37,6 +37,7 @@ end
 
 require_relative 'progresql/connection_adapters/index_definition'
 require_relative 'progresql/connection_adapters/primary_key_definition'
+require_relative 'progresql/connection_adapters/postgresql/detection'
 require_relative 'progresql/connection_adapters/postgresql/schema_statements'
 require_relative 'progresql/connection_adapters/postgresql/schema_dumper'
 require_relative 'progresql/connection_adapters/postgresql/schema_creation'
@@ -52,6 +53,8 @@ ActiveSupport.on_load(:active_record) do
     .include(ActiveRecord::ProgreSQL::ConnectionAdapters::IndexDefinition)
   ActiveRecord::ConnectionAdapters::PrimaryKeyDefinition
     .include(ActiveRecord::ProgreSQL::ConnectionAdapters::PrimaryKeyDefinition)
+  ActiveRecord::ConnectionAdapters::PostgreSQLAdapter
+    .include(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::Detection)
   ActiveRecord::ConnectionAdapters::PostgreSQLAdapter
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaStatements)
   ActiveRecord::ConnectionAdapters::PostgreSQL::SchemaCreation

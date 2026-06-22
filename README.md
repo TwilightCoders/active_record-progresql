@@ -9,12 +9,14 @@ Composes with [`active_record-mti`](https://github.com/TwilightCoders/active_rec
 ## What it adds
 
 ```ruby
-create_table :data, id: :uuid, primary_key: { global: true }   # PRIMARY KEY (id) GLOBAL
-add_index :entity, :id, unique: true, global: true             # UNIQUE (id) GLOBAL
+create_table :data, id: :uuid, global: true                    # … PRIMARY KEY (id) GLOBAL
+add_index :entity, :id, unique: true, global: true             # CREATE UNIQUE INDEX … GLOBAL
 t.index :id, unique: true, global: true
 ```
 
 - **`global:` on indexes / primary keys** → appends the `GLOBAL` keyword. Omitted → a normal LOCAL index (unchanged).
+  - On a primary key, `global: true` rides alongside `id:` (not `primary_key:`, which names the PK column in ActiveRecord) and emits a **table-level** `PRIMARY KEY (id) GLOBAL` — the fork only accepts `GLOBAL` on a table constraint or `CREATE INDEX`, never on an inline column constraint.
+  - The fork enforces that `GLOBAL` indexes live on a **partitioned (or inheritance-root) table**; it rejects them on a plain table.
 - **Schema-dumper round-trip** → `db:schema:dump` re-emits `global: true`, so `schema.rb` doesn't silently lose the fork features (the reason you'd otherwise be forced onto `schema_format = :sql`). **This is the load-bearing feature.**
 - **Cross-child FKs** need *no* new DSL — a standard `add_foreign_key` to a root resolves into children automatically *because* the referenced index is GLOBAL. The only primitive is `global:`.
 
@@ -33,24 +35,49 @@ Auto-derivable from the inheritance tree + FK graph (or declarable explicitly):
 
 The validated target output is **`db/structure.sql`** in the [claudepilot](https://github.com/TwilightCoders/claudepilot) monorepo — the real fact-web schema (23 tables / 101 FKs / 3 spanning indexes), already loaded clean against ProgreSQL. The gem's DSL → SQL output should reproduce it, and a dump of a database built from it should round-trip back to the same `schema.rb`.
 
+## Detecting ProgreSQL
+
+`version()` reports a plain `PostgreSQL <n>` string on the fork, so the adapter detects the
+fork by probing for fork-only catalog objects:
+
+```ruby
+ActiveRecord::Base.connection.progresql?        # => true on the fork, false on vanilla PostgreSQL
+ActiveRecord::Base.connection.progresql_version # => fork feature-set version String, or nil
+```
+
+Detection prefers the blessed `progresql_version()` function and falls back to the
+`pg_index_partition` bootstrap catalog, so it works on fork builds predating the function.
+
 ## Status
 
-🚧 **Scaffold.** Structure + design are in place; implementation is TODO (see the `TODO(agent)` markers in `lib/active_record/progresql/connection_adapters/postgresql/`). Build TDD against the golden fixture.
+🚧 **In progress.** Build TDD against the golden fixture.
 
 Build order:
-1. `global:` on `add_index` / index DDL emit (`schema_statements.rb`).
-2. global primary key on `create_table`.
-3. schema-dumper round-trip (`schema_dumper.rb`) — the bit that unlocks `schema.rb`.
-4. (optional) auto-placement from the inheritance + FK graph.
+1. ✅ `global:` on `add_index` / index DDL emit (`schema_statements.rb`).
+2. ✅ global primary key on `create_table` (table-level `PRIMARY KEY (id) GLOBAL`).
+3. ⏳ schema-dumper round-trip (`schema_dumper.rb`) — the bit that unlocks `schema.rb`. Needs fork-aware index introspection (stock AR `indexes()` chokes on a GLOBAL index's internal partseq column).
+4. ⬜ (optional) auto-placement from the inheritance + FK graph.
+
+Plus: ✅ fork detection (`progresql?` / `progresql_version`).
 
 ## Development
 
 ```bash
 bundle install
-rake spec        # rspec (combustion test app against a ProgreSQL instance)
+rake spec        # or: bundle exec rspec
 ```
 
-Integration specs run against a live **ProgreSQL** build (>= the `progresql-c1` root-first-GLOBAL fix). `active_record-mti` is a dev dependency for the inheritance-hierarchy fixtures.
+Specs connect to PostgreSQL via `PGHOST` / `PGPORT` / `PGDATABASE` (default
+`localhost:5432`, database `active_record_progresql_test`).
+
+- **DDL-generation specs** assert the emitted SQL string and run against **any** PostgreSQL — vanilla is fine, since `GLOBAL` is only *executed*, not emitted, against the fork. Tagged `:db`; skipped if no connection.
+- **Fork integration specs** (tagged `:progresql`) execute real `GLOBAL` DDL and need a live **ProgreSQL** build (>= the `progresql-c1` root-first-GLOBAL fix). They auto-skip unless `connection.progresql?` is true, so point the suite at a fork cluster to run them:
+
+  ```bash
+  PGPORT=5444 bundle exec rspec   # a fork cluster on :5444
+  ```
+
+`active_record-mti` is a dev dependency for the inheritance-hierarchy fixtures.
 
 ## License
 

@@ -36,9 +36,11 @@ module ActiveRecord
 end
 
 require_relative 'progresql/connection_adapters/index_definition'
+require_relative 'progresql/connection_adapters/primary_key_definition'
 require_relative 'progresql/connection_adapters/postgresql/schema_statements'
 require_relative 'progresql/connection_adapters/postgresql/schema_dumper'
 require_relative 'progresql/connection_adapters/postgresql/schema_creation'
+require_relative 'progresql/connection_adapters/postgresql/table_definition'
 
 # Wire the adapter extensions onto AR's live PostgreSQL adapter. Done via the
 # :active_record load hook (not the Railtie) so the gem works with plain ActiveRecord
@@ -48,10 +50,14 @@ ActiveSupport.on_load(:active_record) do
 
   ActiveRecord::ConnectionAdapters::IndexDefinition
     .include(ActiveRecord::ProgreSQL::ConnectionAdapters::IndexDefinition)
+  ActiveRecord::ConnectionAdapters::PrimaryKeyDefinition
+    .include(ActiveRecord::ProgreSQL::ConnectionAdapters::PrimaryKeyDefinition)
   ActiveRecord::ConnectionAdapters::PostgreSQLAdapter
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaStatements)
   ActiveRecord::ConnectionAdapters::PostgreSQL::SchemaCreation
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaCreation)
+  ActiveRecord::ConnectionAdapters::PostgreSQL::TableDefinition
+    .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::TableDefinition)
 end
 
 require_relative 'progresql/railtie' if defined?(Rails::Railtie)

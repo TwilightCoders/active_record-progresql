@@ -40,7 +40,6 @@ module ActiveRecord
         # Golden fixture this must reproduce: claudepilot db/structure.sql
         # (23 tables / 101 FKs / 3 spanning indexes).
         module SchemaStatements
-          # TODO(agent): support a global primary key on create_table.
           # TODO(agent): optional — auto-place GLOBAL/LOCAL from the inheritance + FK graph.
 
           def add_index_options(table_name, column_name, **options)
@@ -48,6 +47,14 @@ module ActiveRecord
             index, algorithm, if_not_exists = super
             index.global = global if global
             [index, algorithm, if_not_exists]
+          end
+
+          # Make `global:` a recognized primary-key option so `create_table` accepts it and
+          # routes it to TableDefinition#set_primary_key (which our TableDefinition extension
+          # turns into a table-level PRIMARY KEY (...) GLOBAL). Without this, create_table's
+          # option validation would reject the unknown key.
+          def valid_primary_key_options
+            super + [:global]
           end
         end
       end

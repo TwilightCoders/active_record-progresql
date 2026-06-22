@@ -16,6 +16,12 @@ RSpec.describe 'ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaS
     conn.send(:schema_creation).accept(create_index)
   end
 
+  # Build the CREATE TABLE DDL without executing it.
+  def table_ddl(table, **options, &block)
+    td = conn.send(:build_create_table_definition, table, **options, &block)
+    conn.send(:schema_creation).accept(td)
+  end
+
   describe 'global: true on add_index' do
     it 'emits CREATE UNIQUE INDEX ... GLOBAL (GLOBAL is the final token)' do
       sql = index_ddl(:entity, :id, unique: true, global: true)
@@ -63,10 +69,25 @@ RSpec.describe 'ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaS
   end
 
   describe 'global primary key on create_table' do
-    it 'emits a GLOBAL primary key' do
-      pending 'schema_statements: global primary key (PRIMARY KEY (id) GLOBAL)'
-      # create_table(:data, id: :uuid, primary_key: { global: true })
-      raise 'not implemented'
+    it 'emits a table-level PRIMARY KEY (id) GLOBAL — not an inline column PK' do
+      sql = table_ddl(:data, id: :uuid, global: true)
+
+      expect(sql).to include('PRIMARY KEY ("id") GLOBAL')
+      # the id column itself is plain (typed, NOT NULL) — the PK moved to a table constraint
+      expect(sql).to match(/"id" uuid.*NOT NULL/)
+      expect(sql.scan('PRIMARY KEY').size).to eq(1)
+    end
+
+    it 'preserves the uuid default when promoting to a GLOBAL primary key' do
+      sql = table_ddl(:data, id: :uuid, global: true)
+      expect(sql).to include('DEFAULT gen_random_uuid()')
+    end
+
+    it 'leaves a normal primary key untouched when global: is omitted (inline, LOCAL)' do
+      sql = table_ddl(:data, id: :uuid)
+
+      expect(sql).not_to include('GLOBAL')
+      expect(sql).to match(/"id" uuid.*PRIMARY KEY/) # inline PK, unchanged
     end
   end
 

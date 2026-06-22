@@ -50,15 +50,16 @@ Detection prefers the blessed `progresql_version()` function and falls back to t
 
 ## Status
 
-🚧 **In progress.** Build TDD against the golden fixture.
+✅ **Core feature set complete** (verified against a real ProgreSQL build):
 
-Build order:
-1. ✅ `global:` on `add_index` / index DDL emit (`schema_statements.rb`).
+1. ✅ `global:` on `add_index` / index DDL emit (`CREATE [UNIQUE] INDEX … GLOBAL`).
 2. ✅ global primary key on `create_table` (table-level `PRIMARY KEY (id) GLOBAL`).
-3. ⏳ schema-dumper round-trip (`schema_dumper.rb`) — the bit that unlocks `schema.rb`. Needs fork-aware index introspection (stock AR `indexes()` chokes on a GLOBAL index's internal partseq column).
+3. ✅ schema-dumper round-trip — `schema.rb` stays canonical (dump → load → dump is stable). Includes fork-aware index/PK introspection, since stock AR `indexes()`/`primary_keys()` choke on a GLOBAL index's internal partseq column.
 4. ⬜ (optional) auto-placement from the inheritance + FK graph.
 
-Plus: ✅ fork detection (`progresql?` / `progresql_version`).
+Plus: ✅ fork detection (`progresql?` / `progresql_version`); ✅ cross-child foreign keys verified to resolve through a plain `add_foreign_key` to a GLOBAL-referenced root (no new DSL).
+
+Introspection depends on ProgreSQL's `pg_index_is_global()` and `pg_index_global_columns()` functions (i.e. a build that reports `progresql_version()`).
 
 ## Development
 

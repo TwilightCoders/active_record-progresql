@@ -36,27 +36,36 @@ RSpec.describe 'GLOBAL spanning index execution', :progresql do
     conn.select_value("SELECT to_regclass(#{conn.quote(name)}) IS NOT NULL") == true
   end
 
-  it 'creates a GLOBAL unique index on a partitioned root (add_index global: true)' do
+  # The blessed predicate: is the named index actually GLOBAL on the engine?
+  def really_global?(index_name)
+    conn.select_value("SELECT coalesce(pg_index_is_global(#{conn.quote(index_name)}::regclass), false)") == true
+  end
+
+  it 'creates a real GLOBAL unique index on a partitioned root (add_index global: true)' do
     expect { conn.add_index(:spanning_events, :id, unique: true, global: true, name: 'idx_se_id_global') }
       .not_to raise_error
 
     expect(relation_present?('idx_se_id_global')).to be true
+    expect(really_global?('idx_se_id_global')).to be true # proves the keyword really took effect
   end
 
-  it 'still creates a plain LOCAL index when global: is omitted' do
+  it 'creates a plain LOCAL index when global: is omitted' do
     expect { conn.add_index(:spanning_events, :kind, name: 'idx_se_kind_local') }
       .not_to raise_error
 
     expect(relation_present?('idx_se_kind_local')).to be true
+    expect(really_global?('idx_se_kind_local')).to be false
   end
 
-  it 'rejects a GLOBAL index on a non-partitioned table (proves the keyword is really emitted)' do
-    conn.execute('DROP TABLE IF EXISTS plain_events CASCADE')
-    conn.execute('CREATE TABLE plain_events (id uuid NOT NULL DEFAULT gen_random_uuid())')
+  # Root-first DDL: a GLOBAL primary key is accepted on an ordinary (non-partitioned) table
+  # too — it declares a spanning root that spans itself until children INHERIT. This is the
+  # active_record-mti base-class pattern.
+  it 'accepts a GLOBAL primary key on an ordinary table (root-first)' do
+    conn.drop_table(:plain_root, if_exists: true)
 
-    expect { conn.add_index(:plain_events, :id, unique: true, global: true, name: 'idx_pe_id_global') }
-      .to raise_error(ActiveRecord::StatementInvalid, /only supported on partitioned tables/)
+    expect { conn.create_table(:plain_root, id: :uuid, global: true) }.not_to raise_error
+    expect(really_global?('plain_root_pkey')).to be true
   ensure
-    conn.execute('DROP TABLE IF EXISTS plain_events CASCADE')
+    conn.drop_table(:plain_root, if_exists: true)
   end
 end

@@ -1,3 +1,9 @@
 source 'https://rubygems.org'
 
 gemspec
+
+# Co-developed sibling: active_record-mti owns the `inherits:` DSL this gem composes with.
+# Use the local checkout when it's present (it carries Rails 8.1 compatibility ahead of the
+# published gem); otherwise fall back to the gemspec's development dependency.
+mti_path = File.expand_path('../active_record-mti', __dir__)
+gem 'active_record-mti', path: mti_path if File.directory?(mti_path)

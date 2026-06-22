@@ -3,7 +3,7 @@
 require 'rails/railtie'
 
 module ActiveRecord
-  module Progresql
+  module ProgreSQL
     # Wires progresql's adapter extensions into ActiveRecord's PostgreSQL adapter once
     # AR is loaded. Mirrors active_record-mti's railtie integration.
     class Railtie < Rails::Railtie
@@ -14,9 +14,9 @@ module ActiveRecord
 
           # TODO(agent): prepend the extension modules onto the live adapter + dumper:
           #   ActiveRecord::ConnectionAdapters::PostgreSQLAdapter.prepend(
-          #     ActiveRecord::Progresql::ConnectionAdapters::PostgreSQL::SchemaStatements)
+          #     ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaStatements)
           #   ActiveRecord::ConnectionAdapters::PostgreSQL::SchemaDumper.prepend(
-          #     ActiveRecord::Progresql::ConnectionAdapters::PostgreSQL::SchemaDumper)
+          #     ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaDumper)
           # Match the exact AR version's seam — see active_record-mti's railtie.
         end
       end

@@ -2,7 +2,7 @@ require_relative 'lib/active_record/progresql/version'
 
 Gem::Specification.new do |spec|
   spec.name          = 'active_record-progresql'
-  spec.version       = ActiveRecord::Progresql::VERSION
+  spec.version       = ActiveRecord::ProgreSQL::VERSION
   spec.authors       = ['Dale Stevens']
   spec.email         = ['dale@twilightcoders.net']
 

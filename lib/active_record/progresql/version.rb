@@ -1,5 +1,5 @@
 module ActiveRecord
-  module Progresql
+  module ProgreSQL
     VERSION = '0.1.0'
   end
 end

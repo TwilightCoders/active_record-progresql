@@ -2,6 +2,15 @@
 
 require_relative 'progresql/version'
 
+require 'active_support/inflector'
+
+# Register ProgreSQL as an inflection acronym — exactly as Rails does for PostgreSQL — so
+# the name inflects correctly everywhere: "progresql".camelize => "ProgreSQL",
+# "ProgreSQL".underscore => "progresql" (autoloading, generators, adapter-name resolution).
+ActiveSupport::Inflector.inflections(:en) do |inflect|
+  inflect.acronym 'ProgreSQL'
+end
+
 module ActiveRecord
   # active_record-progresql — extends ActiveRecord's PostgreSQL adapter to *express* and
   # *round-trip* ProgreSQL fork features, so schema.rb stays canonical for a ProgreSQL DB:
@@ -20,7 +29,7 @@ module ActiveRecord
   #
   # Golden fixture the DSL must reproduce: claudepilot db/structure.sql
   # (23 tables / 101 FKs / 3 spanning indexes, progresql-validated).
-  module Progresql
+  module ProgreSQL
     class Error < StandardError; end
   end
 end

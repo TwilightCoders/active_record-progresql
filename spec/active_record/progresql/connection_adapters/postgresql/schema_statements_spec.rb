@@ -5,7 +5,7 @@ require 'spec_helper'
 # TDD seeds for the `global:` spanning-index DSL. Pending until the adapter extension is
 # implemented — they pin the target behavior the dedicated agent builds to. Run against a
 # live ProgreSQL build (>= progresql-c1 root-first-GLOBAL fix).
-RSpec.describe 'ActiveRecord::Progresql::ConnectionAdapters::PostgreSQL::SchemaStatements (DSL)' do
+RSpec.describe 'ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaStatements (DSL)' do
   describe 'global: option on indexes' do
     it 'emits a GLOBAL primary key on create_table' do
       pending 'schema_statements: global primary key'

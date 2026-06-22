@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module ActiveRecord
-  module Progresql
+  module ProgreSQL
     module ConnectionAdapters
       module PostgreSQL
         # Extends ActiveRecord's PostgreSQL SchemaStatements to express ProgreSQL GLOBAL

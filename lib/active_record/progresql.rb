@@ -3,6 +3,7 @@
 require_relative 'progresql/version'
 
 require 'active_support/inflector'
+require 'active_support/lazy_load_hooks'
 
 # Register ProgreSQL as an inflection acronym — exactly as Rails does for PostgreSQL — so
 # the name inflects correctly everywhere: "progresql".camelize => "ProgreSQL",
@@ -32,6 +33,25 @@ module ActiveRecord
   module ProgreSQL
     class Error < StandardError; end
   end
+end
+
+require_relative 'progresql/connection_adapters/index_definition'
+require_relative 'progresql/connection_adapters/postgresql/schema_statements'
+require_relative 'progresql/connection_adapters/postgresql/schema_dumper'
+require_relative 'progresql/connection_adapters/postgresql/schema_creation'
+
+# Wire the adapter extensions onto AR's live PostgreSQL adapter. Done via the
+# :active_record load hook (not the Railtie) so the gem works with plain ActiveRecord
+# too — no Rails required. The Railtie still loads under Rails but defers to this.
+ActiveSupport.on_load(:active_record) do
+  require 'active_record/connection_adapters/postgresql_adapter'
+
+  ActiveRecord::ConnectionAdapters::IndexDefinition
+    .include(ActiveRecord::ProgreSQL::ConnectionAdapters::IndexDefinition)
+  ActiveRecord::ConnectionAdapters::PostgreSQLAdapter
+    .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaStatements)
+  ActiveRecord::ConnectionAdapters::PostgreSQL::SchemaCreation
+    .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaCreation)
 end
 
 require_relative 'progresql/railtie' if defined?(Rails::Railtie)

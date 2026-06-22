@@ -1,5 +1,32 @@
+require 'active_record'
 require 'active_record/progresql'
 require 'pry'
+
+# A live PostgreSQL connection used by DDL-generation specs (tagged `:db`). The GLOBAL
+# keyword is fork-only, but *emitting* the DDL string is not — the visitor only probes the
+# server version for feature support, so vanilla PostgreSQL is enough to assert generation.
+# (Executing GLOBAL DDL / round-trip specs need a real ProgreSQL build; those are separate.)
+module PGTestConnection
+  CONFIG = {
+    adapter: 'postgresql',
+    host: ENV.fetch('PGHOST', 'localhost'),
+    port: Integer(ENV.fetch('PGPORT', 5432)),
+    database: ENV.fetch('PGDATABASE', 'active_record_progresql_test'),
+    username: ENV['PGUSER'],
+    password: ENV['PGPASSWORD']
+  }.compact.freeze
+
+  def self.available?
+    return @available if defined?(@available)
+
+    ActiveRecord::Base.establish_connection(CONFIG)
+    ActiveRecord::Base.connection.execute('SELECT 1')
+    @available = true
+  rescue StandardError => e
+    warn "[spec] PostgreSQL unavailable — :db specs will be skipped (#{e.class}: #{e.message})"
+    @available = false
+  end
+end
 
 RSpec.configure do |config|
   config.order = 'random'
@@ -11,4 +38,8 @@ RSpec.configure do |config|
     mocks.verify_partial_doubles = true
   end
   config.shared_context_metadata_behavior = :apply_to_host_groups
+
+  config.before(:each, :db) do
+    skip 'PostgreSQL connection unavailable' unless PGTestConnection.available?
+  end
 end

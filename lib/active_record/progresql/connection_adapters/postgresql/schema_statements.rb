@@ -10,11 +10,18 @@ module ActiveRecord
         # DSL surface (target):
         #
         #   create_table :data, id: :uuid, primary_key: { global: true }   # PRIMARY KEY (id) GLOBAL
-        #   add_index :entity, :id, unique: true, global: true             # UNIQUE (id) GLOBAL
+        #   add_index :entity, :id, unique: true, global: true             # CREATE UNIQUE INDEX ... GLOBAL
         #   t.index :id, unique: true, global: true
         #
-        # `global: true` appends the GLOBAL keyword to the generated PRIMARY KEY / UNIQUE /
-        # index DDL. Omitted (the default) → a normal LOCAL index, unchanged behavior.
+        # `global: true` appends the GLOBAL keyword to the generated index DDL. Omitted
+        # (the default) → a normal LOCAL index, unchanged behavior.
+        #
+        # This module handles the index path (`add_index` / `t.index`). It lifts `global:`
+        # out of the index options so AR's `assert_valid_keys` still passes, then stashes
+        # the flag on the resulting IndexDefinition; the SchemaCreation visitor appends the
+        # keyword (ProgreSQL grammar `IndexStmt: ... where_clause opt_global` — GLOBAL is
+        # the final token of CREATE [UNIQUE] INDEX). `t.index` rides the same path, because
+        # `create_table` replays its collected indexes through `add_index`.
         #
         # Spanning-index PLACEMENT (progresql-validated rule — auto-derivable from the
         # inheritance tree active_record-mti tracks + the FK graph; may live here or in a
@@ -33,9 +40,15 @@ module ActiveRecord
         # Golden fixture this must reproduce: claudepilot db/structure.sql
         # (23 tables / 101 FKs / 3 spanning indexes).
         module SchemaStatements
-          # TODO(agent): honor `global: true` in index DDL generation.
           # TODO(agent): support a global primary key on create_table.
           # TODO(agent): optional — auto-place GLOBAL/LOCAL from the inheritance + FK graph.
+
+          def add_index_options(table_name, column_name, **options)
+            global = options.delete(:global)
+            index, algorithm, if_not_exists = super
+            index.global = global if global
+            [index, algorithm, if_not_exists]
+          end
         end
       end
     end

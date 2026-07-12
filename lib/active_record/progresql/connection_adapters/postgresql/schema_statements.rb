@@ -208,6 +208,44 @@ module ActiveRecord
             options
           end
 
+          # GLOBAL-aware foreign key introspection. A `add_foreign_key` referencing a
+          # GLOBAL-indexed root (see the module doc above — "Cross-child FKs need no new
+          # DSL") makes the engine synthesize one companion pg_constraint per MTI/partition
+          # child of the referenced table, so the reference validates against whichever
+          # child actually holds the row. Those companions are real constraints — Postgres
+          # marks them exactly like native partition-inherited constraints, with
+          # conparentid pointing back at the constraint they were derived from (conislocal
+          # goes false, coninhcount goes to 1) — but stock AR's #foreign_keys has no notion
+          # of "derived" and returns every contype='f' row it finds. A schema dump then
+          # emits the companion as if it were an independent add_foreign_key, and replaying
+          # that dump against an empty database aborts with PG::DuplicateObject the moment
+          # the second line runs, because the FIRST line already recreated the companion as
+          # a side effect (mirrors the entity_type CHECK-constraint case: an inherited copy
+          # kept alive by conislocal isn't independently re-addable).
+          #
+          # Fix: reuse stock's full parse (name/column/on_delete/etc. all still correct),
+          # then drop any FK whose pg_constraint row has conparentid <> 0 — i.e. keep only
+          # the canonical constraints a migration/dumper should ever talk about.
+          def foreign_keys(table_name)
+            fks = super
+            return fks unless progresql?
+
+            scope = quoted_scope(table_name)
+            derived_names = query_values(<<~SQL, "SCHEMA")
+              SELECT c.conname
+              FROM pg_constraint c
+              JOIN pg_class t ON c.conrelid = t.oid
+              JOIN pg_namespace n ON c.connamespace = n.oid
+              WHERE c.contype = 'f'
+                AND c.conparentid <> 0
+                AND t.relname = #{scope[:name]}
+                AND n.nspname = #{scope[:schema]}
+            SQL
+            return fks if derived_names.empty?
+
+            fks.reject { |fk| derived_names.include?(fk.name) }
+          end
+
           private
 
           # Mirrors the inline unquoting stock #indexes does; extracted only because the

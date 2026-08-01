@@ -24,8 +24,30 @@ module ActiveRecord
           # `t.index` (indexes_in_create) and `add_index` (indexes) both render through here.
           def index_parts(index)
             parts = super
-            parts << 'global: true' if index.respond_to?(:global?) && index.global?
+            if index.respond_to?(:global?) && index.global?
+              parts << 'global: true' unless ActiveRecord::ProgreSQL::VanillaDump.enabled?
+            end
             parts
+          end
+
+          # #22: VanillaDump mode — see lib/active_record/progresql/vanilla_dump.rb for the
+          # translation itself. Only intercepts when both the mode is on AND the connection is
+          # actually a ProgreSQL fork (a plain PostgreSQL connection has nothing to translate,
+          # and `#progresql?`/`global?`/`primary_key_global?` may not even be defined on it).
+          # Wraps `super` in a private buffer (same "call super into a fresh StringIO, then
+          # post-process the string" idiom active_record-mti's own #table override uses)
+          # so the transform sees the fully-composed create_table block — inherits:, columns,
+          # and every other index already rendered — before it touches anything.
+          def table(table_name, stream)
+            unless ActiveRecord::ProgreSQL::VanillaDump.enabled? &&
+                   @connection.respond_to?(:progresql?) && @connection.progresql?
+              return super
+            end
+
+            buffer = StringIO.new
+            super(table_name, buffer)
+            stream.write(ActiveRecord::ProgreSQL::VanillaDump.transform(buffer.string, table_name, @connection))
+            stream
           end
         end
       end

@@ -2,6 +2,29 @@ require 'active_record'
 require 'active_record/progresql'
 require 'pry'
 
+# active_record-mti owns the `inherits:` DSL; this gem composes with it but doesn't depend on
+# it. MTI wires via a Rails railtie, so with no Rails here its prepends are applied manually —
+# shared by every spec that needs a real inheritance hierarchy (not just the composition spec
+# itself), so each doesn't reinvent this guard. `Module#prepend` is idempotent (re-prepending
+# an already-prepended module is a no-op), so requiring this from multiple spec files is safe
+# regardless of RSpec's randomized run order.
+ARPG_MTI_LOADED =
+  begin
+    require 'active_record/mti'
+    require 'active_record/mti/core_extension'
+    require 'active_record/mti/connection_adapters/postgresql/schema_statements'
+    require 'active_record/mti/connection_adapters/postgresql/adapter'
+    require 'active_record/mti/schema_dumper'
+    ca = ActiveRecord::ConnectionAdapters
+    ActiveRecord::Base.prepend(ActiveRecord::MTI::CoreExtension)
+    ca::PostgreSQLAdapter.prepend(ActiveRecord::MTI::ConnectionAdapters::PostgreSQL::Adapter)
+    ca::PostgreSQLAdapter.prepend(ActiveRecord::MTI::ConnectionAdapters::PostgreSQL::SchemaStatements)
+    ActiveRecord::SchemaDumper.prepend(ActiveRecord::MTI::SchemaDumper)
+    true
+  rescue LoadError
+    false
+  end
+
 # A live PostgreSQL connection used by DDL-generation specs (tagged `:db`). The GLOBAL
 # keyword is fork-only, but *emitting* the DDL string is not — the visitor only probes the
 # server version for feature support, so vanilla PostgreSQL is enough to assert generation.

@@ -35,6 +35,7 @@ module ActiveRecord
   end
 end
 
+require_relative 'progresql/vanilla_dump'
 require_relative 'progresql/connection_adapters/index_definition'
 require_relative 'progresql/connection_adapters/primary_key_definition'
 require_relative 'progresql/connection_adapters/postgresql/detection'

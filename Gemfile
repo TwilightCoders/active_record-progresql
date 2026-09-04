@@ -15,7 +15,4 @@ gem 'active_record-mti', path: mti_path if File.directory?(mti_path)
 mesh_path = File.expand_path('../active_record-mesh', __dir__)
 if File.directory?(mesh_path)
   gem 'active_record-mesh', path: mesh_path
-  # active_record-mesh's psql transport requires csv, which stopped being a default gem in
-  # Ruby 3.4. Declared here so the dialect spec can load; it is really mesh's to declare.
-  gem 'csv'
 end

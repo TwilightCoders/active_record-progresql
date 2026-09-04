@@ -97,13 +97,16 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
       expect(findings.first.message).to match(/pageinspect/)
     end
 
-    it 'reports :unverifiable when the measurement itself raises' do
+    # Mesh's query helpers return nil on failure rather than raising, so nil is the signal
+    # that the question could not be asked. It must land on :unverifiable, never on :pass --
+    # a node that could not be measured is not a node that measured clean.
+    it 'reports :unverifiable when the measurement cannot be taken' do
       conn = fake_conn("to_regproc('bt_page_stats')" => 't')
       conn.define_singleton_method(:select_all) { |_| raise 'permission denied' }
       findings = dialect.integrity_findings(conn, label: 'january')
 
-      expect(findings.first).to be_unverifiable
-      expect(findings.first.message).to match(/permission denied/)
+      expect(findings.map(&:severity)).to eq([:unverifiable])
+      expect(findings.first.latent_risk).to be true
     end
 
     it 'fails when the index holds FEWER entries than the tree holds rows' do

@@ -42,50 +42,25 @@ module ActiveRecord
       class << self
         def detect?(conn)
           truthy?(query_value(conn, PROBE_SQL))
-        rescue StandardError
-          false
         end
 
         # doctor hands us whatever it has for a node: an ActiveRecord connection for local, a
         # raw PG::Connection for a network peer, a Transport::Psql session for a DR over ssh.
-        # Duck-type rather than branch on class. active_record-mesh is adding a shared
-        # Dialect.query_value helper; prefer it when it exists so this stays in one place.
-        def query_value(conn, sql)
-          if ::ActiveRecord::Mesh::Dialect.respond_to?(:query_value)
-            return ::ActiveRecord::Mesh::Dialect.query_value(conn, sql)
-          end
-
-          if conn.respond_to?(:select_value)      then conn.select_value(sql)
-          elsif conn.respond_to?(:query_value)    then conn.query_value(sql)
-          elsif conn.respond_to?(:exec)           then first_field(conn.exec(sql))
-          elsif conn.respond_to?(:query)          then first_field(conn.query(sql))
-          else raise ::ActiveRecord::Mesh::Dialect::Error, "don't know how to query #{conn.class}"
-          end
-        end
-
-        def query_rows(conn, sql)
-          if conn.respond_to?(:select_all)     then conn.select_all(sql).to_a
-          elsif conn.respond_to?(:exec)        then conn.exec(sql).to_a
-          elsif conn.respond_to?(:query)       then conn.query(sql).to_a
-          else raise ::ActiveRecord::Mesh::Dialect::Error, "don't know how to query #{conn.class}"
-          end
-        end
+        # active_record-mesh owns that branching (Dialect.query_value / .query_rows) because it
+        # is transport knowledge, not dialect knowledge.
+        #
+        # Both return nil on failure rather than raising, so nil is meaningful here: it means
+        # the question could not be asked, which for this dialect is :unverifiable and never a
+        # pass. Handled explicitly at each call site rather than rescued.
+        def query_value(conn, sql) = ::ActiveRecord::Mesh::Dialect.query_value(conn, sql)
+        def query_rows(conn, sql)  = ::ActiveRecord::Mesh::Dialect.query_rows(conn, sql)
 
         def truthy?(value)
           [true, 't', 'true', 1, '1'].include?(value)
         end
-
-        def first_field(result)
-          row = result.respond_to?(:first) ? result.first : nil
-          row.respond_to?(:values) ? row.values.first : row
-        end
       end
 
-      def version(conn)
-        self.class.query_value(conn, VERSION_SQL)
-      rescue StandardError
-        nil
-      end
+      def version(conn) = self.class.query_value(conn, VERSION_SQL)
 
       # pg_get_indexdef / pg_get_constraintdef append GLOBAL on the fork; a vanilla peer emits
       # the same definition without it. Normalising each node's text through its OWN dialect is
@@ -112,11 +87,10 @@ module ActiveRecord
                                       'cannot be measured on this node')]
         end
 
-        self.class.query_rows(conn, SPANNING_INDEXES_SQL).map do |row|
-          measure(conn, label, fetch(row, 'index_name'), fetch(row, 'root_name'))
-        end
-      rescue StandardError => e
-        [unverifiable(label, "coverage measurement failed: #{e.message}")]
+        indexes = self.class.query_rows(conn, SPANNING_INDEXES_SQL)
+        return [unverifiable(label, 'could not enumerate spanning indexes')] if indexes.nil?
+
+        indexes.map { |row| measure(conn, label, fetch(row, 'index_name'), fetch(row, 'root_name')) }
       end
 
       # A rebuild, and nothing else. Deliberately not executable from here: the auto-REINDEX
@@ -178,9 +152,7 @@ module ActiveRecord
       # heuristic must exclude these: dropping one silently removes cross-child uniqueness, and
       # because the planner never read it, no query gets slower to warn you.
       def planner_invisible_indexes(conn)
-        self.class.query_rows(conn, SPANNING_INDEXES_SQL).map { |r| fetch(r, 'index_name') }
-      rescue StandardError
-        []
+        (self.class.query_rows(conn, SPANNING_INDEXES_SQL) || []).map { |r| fetch(r, 'index_name') }
       end
 
       private
@@ -220,7 +192,9 @@ module ActiveRecord
             FROM items
         SQL
 
-        row      = self.class.query_rows(conn, sql).first
+        row = self.class.query_rows(conn, sql)&.first
+        return unverifiable(label, "#{index_name}: coverage measurement returned nothing") if row.nil?
+
         entries  = fetch(row, 'entries').to_i
         dups     = fetch(row, 'duplicate_pairs').to_i
         rows     = fetch(row, 'heap_rows').to_i

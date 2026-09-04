@@ -66,4 +66,8 @@ ActiveSupport.on_load(:active_record) do
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaDumper)
 end
 
+# ActiveRecord::Mesh dialect — registered only when the mesh gem is loaded, so neither gem
+# depends on the other. Must come after VanillaDump and Detection are defined.
+require_relative 'progresql/mesh_dialect' if defined?(ActiveRecord::Mesh::Dialect)
+
 require_relative 'progresql/railtie' if defined?(Rails::Railtie)

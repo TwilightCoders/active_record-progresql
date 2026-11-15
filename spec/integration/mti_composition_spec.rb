@@ -8,10 +8,25 @@ require 'stringio'
 # over it. This proves the two coexist on a real fork — both adapters prepend onto the same
 # PostgreSQL internals, and both DSLs must survive a schema dump.
 #
-# MTI wires via a Rails railtie; with no Rails here its prepends are applied manually — see
-# ARPG_MTI_LOADED in spec_helper.rb (shared, since other specs need a real inheritance
-# hierarchy too). Guarded: the whole group skips if active_record-mti isn't loadable (e.g. CI
-# without the sibling).
+# MTI wires via a Rails railtie; with no Rails here we apply its prepends manually. Guarded:
+# the whole group skips if active_record-mti isn't loadable (e.g. CI without the sibling).
+ARPG_MTI_LOADED =
+  begin
+    require 'active_record/mti'
+    require 'active_record/mti/core_extension'
+    require 'active_record/mti/connection_adapters/postgresql/schema_statements'
+    require 'active_record/mti/connection_adapters/postgresql/adapter'
+    require 'active_record/mti/schema_dumper'
+    ca = ActiveRecord::ConnectionAdapters
+    ActiveRecord::Base.prepend(ActiveRecord::MTI::CoreExtension)
+    ca::PostgreSQLAdapter.prepend(ActiveRecord::MTI::ConnectionAdapters::PostgreSQL::Adapter)
+    ca::PostgreSQLAdapter.prepend(ActiveRecord::MTI::ConnectionAdapters::PostgreSQL::SchemaStatements)
+    ActiveRecord::SchemaDumper.prepend(ActiveRecord::MTI::SchemaDumper)
+    true
+  rescue LoadError
+    false
+  end
+
 RSpec.describe 'composition with active_record-mti', :progresql do
   let(:conn) { ActiveRecord::Base.connection }
 

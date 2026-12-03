@@ -63,9 +63,9 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
   end
 
   describe 'capabilities' do
-    # bt_index_check(heapallindexed => false) passes on an EMPTY spanning index, and
-    # heapallindexed refuses on one entirely. A passing structural check is therefore not
-    # evidence of integrity, and the generic layer must refuse to say healthy on that basis.
+    # bt_index_check(heapallindexed => false) passes on a hollow spanning index. A passing
+    # structural check is therefore not evidence of integrity, and the generic layer must refuse
+    # to say healthy on that basis.
     it 'refuses to let a structural check stand in for integrity' do
       expect(dialect.structural_check_sufficient?).to be false
     end
@@ -84,6 +84,16 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
 
   describe 'integrity_findings' do
     let(:indexes) { [{ 'index_name' => 'data_pkey', 'root_name' => 'data' }] }
+
+    # The rows IndexIntegrity.measure_coverage reads: the index's table, the one-statement
+    # coverage count, and dead tuples.
+    def measured(entries:, rows:, duplicate_pairs: 0)
+      { 'pg_index_is_global' => indexes,
+        'indrelid::regclass::text AS tbl' => [{ 'tbl' => 'data' }],
+        'duplicate_pairs' => [{ 'entries' => entries, 'leaf_pages' => 10, 'dead_items' => 0,
+                                'duplicate_pairs' => duplicate_pairs, 'rows' => rows }],
+        'n_dead_tup' => [{ 'dead_tuples' => 0 }] }
+    end
 
     # THE case this seam exists for. Without pageinspect the invariant cannot be measured, and
     # a node that could not be checked must not be indistinguishable from one that passed.
@@ -112,8 +122,7 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
     it 'fails when the index holds FEWER entries than the tree holds rows' do
       conn = fake_conn(
         { "to_regproc('bt_page_stats')" => 't' },
-        { 'pg_index_is_global' => indexes,
-          'duplicate_pairs' => [{ 'entries' => 1_261_486, 'duplicate_pairs' => 0, 'heap_rows' => 1_595_088 }] }
+        measured(entries: 1_261_486, rows: 1_595_088)
       )
       finding = dialect.integrity_findings(conn, label: 'january').first
 
@@ -125,8 +134,7 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
     it 'fails on duplicate entries even when the count matches' do
       conn = fake_conn(
         { "to_regproc('bt_page_stats')" => 't' },
-        { 'pg_index_is_global' => indexes,
-          'duplicate_pairs' => [{ 'entries' => 3000, 'duplicate_pairs' => 1, 'heap_rows' => 3000 }] }
+        measured(entries: 3000, rows: 3000, duplicate_pairs: 1)
       )
       finding = dialect.integrity_findings(conn, label: 'january').first
 
@@ -137,8 +145,7 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
     it 'passes when entries and rows agree with no duplicates' do
       conn = fake_conn(
         { "to_regproc('bt_page_stats')" => 't' },
-        { 'pg_index_is_global' => indexes,
-          'duplicate_pairs' => [{ 'entries' => 3000, 'duplicate_pairs' => 0, 'heap_rows' => 3000 }] }
+        measured(entries: 3000, rows: 3000)
       )
       finding = dialect.integrity_findings(conn, label: 'january').first
 

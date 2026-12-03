@@ -38,14 +38,36 @@ module ActiveRecord
       # tree's rows stays near 1.0x, so the build-time pin in GlobalIndexRebuild is the real defence.
       COVERAGE_BLOAT_RATIO = 1.5
 
-      # sum(live_items) over leaf pages; block 0 is the metapage.
+      # THE coverage measure, for this check and the doctor's alike: the heap TIDs the index's live
+      # leaf entries point at, against the rows of its whole tree, in ONE statement so both halves
+      # share a snapshot. Measured against bt_index_check(heapallindexed => true) on a real GLOBAL
+      # tree hollowed by 300 rows (2026-12-03): this read 100,400 entries for 100,700 rows, exactly
+      # the 300 heapallindexed refused on. Two other counts get it wrong:
+      #   * sum(live_items) includes the high key every non-rightmost leaf carries: it read
+      #     100,674, so an index short by fewer rows than it has leaf pages reads as covered.
+      #   * counting every leaf item includes items already marked dead: on a churned tree it read
+      #     103,677 entries against 47,368 live ones, so dead items stand in for missing rows.
+      # A posting list (deduplication) carries several TIDs in one item; each is counted.
+      # Block 0 is the metapage.
       COVERAGE_SQL = <<~SQL.freeze
-        SELECT coalesce(sum(s.live_items), 0)::bigint AS entries,
-               count(*)::bigint                       AS leaf_pages,
-               coalesce(sum(s.dead_items), 0)::bigint AS dead_items
-          FROM generate_series(1, pg_relation_size(%<idx>s::regclass) / 8192 - 1) b
-          CROSS JOIN LATERAL bt_page_stats(%<idx>s, b) s
-         WHERE s.type = 'l'
+        WITH leaf AS (
+          SELECT b, s.btpo_next, s.dead_items
+            FROM generate_series(1, pg_relation_size(%<idx>s::regclass) / 8192 - 1) b
+            CROSS JOIN LATERAL bt_page_stats(%<idx>s, b) s
+           WHERE s.type = 'l'
+        ), items AS (
+          SELECT l.btpo_next, i.itemoffset, i.dead, i.data, i.ctid, i.tids,
+                 lag(i.data) OVER (PARTITION BY l.b ORDER BY i.itemoffset) AS prev_data,
+                 lag(i.ctid) OVER (PARTITION BY l.b ORDER BY i.itemoffset) AS prev_ctid
+            FROM leaf l CROSS JOIN LATERAL bt_page_items(%<idx>s, l.b) i
+        )
+        SELECT coalesce(sum(coalesce(cardinality(tids), 1))
+                          FILTER (WHERE NOT dead AND NOT (btpo_next <> 0 AND itemoffset = 1)), 0)::bigint AS entries,
+               (SELECT count(*) FROM leaf)::bigint                                         AS leaf_pages,
+               (SELECT coalesce(sum(dead_items), 0) FROM leaf)::bigint                     AS dead_items,
+               count(*) FILTER (WHERE data = prev_data AND ctid = prev_ctid)::bigint      AS duplicate_pairs,
+               (SELECT count(*) FROM %<table>s)::bigint                                    AS rows
+          FROM items
       SQL
 
       # An inheritance scan (no ONLY) counts the whole tree transitively.
@@ -69,8 +91,10 @@ module ActiveRecord
       end
 
       # The measured numbers behind a coverage reading, carried into an alarm so nobody re-measures.
-      CoverageReading = Struct.new(:entries, :rows, :leaf_pages, :dead_items, :dead_tuples, :verdict, :reason,
-                                   keyword_init: true) do
+      # `duplicate_pairs`: adjacent identical entries, which break the btree ordering invariant;
+      # nil when the measurement could not see items (the host wrapper reports page stats only).
+      CoverageReading = Struct.new(:entries, :rows, :leaf_pages, :dead_items, :dead_tuples, :duplicate_pairs,
+                                   :verdict, :reason, keyword_init: true) do
         # The measurement did not happen. Not a synonym for "nothing wrong".
         def self.unmeasured(reason)
           new(verdict: :unmeasured, reason: reason)
@@ -88,7 +112,8 @@ module ActiveRecord
 
         def to_h
           { 'entries' => entries, 'rows' => rows, 'leaf_pages' => leaf_pages, 'dead_items' => dead_items,
-            'dead_tuples' => dead_tuples, 'ratio' => ratio, 'verdict' => verdict.to_s, 'reason' => reason }.compact
+            'dead_tuples' => dead_tuples, 'duplicate_pairs' => duplicate_pairs, 'ratio' => ratio,
+            'verdict' => verdict.to_s, 'reason' => reason }.compact
         end
 
         def summary
@@ -133,8 +158,10 @@ module ActiveRecord
         nil
       end
 
-      # Coverage verdict from measured numbers. :hollow cannot false-positive: leaf high keys only
-      # push entries up. :bloated needs both the ratio and excess beyond dead items. rows == 0 is :ok.
+      # Coverage verdict from measured numbers: `entries` are live index entries without high keys
+      # (see COVERAGE_SQL), so entries < rows is exactly "rows the index does not hold". :bloated
+      # needs both the ratio and excess beyond what dead items, dead tuples and page overhead
+      # explain. rows == 0 is :ok.
       def coverage_verdict(entries:, rows:, leaf_pages: 0, dead_items: 0, dead_tuples: 0)
         entries = entries.to_i
         rows = rows.to_i
@@ -210,31 +237,37 @@ module ActiveRecord
         Verdict.new(node: label, index: idx, state: state, message: message, coverage: reading.to_h)
       end
 
-      # Never nil: a failure comes back as an :unmeasured reading carrying its reason.
+      # Never nil: a failure comes back as an :unmeasured reading carrying its reason. Through the
+      # host's wrapper, which returns page stats only, entries are live_items less the one high key
+      # on every non-rightmost leaf: the same number COVERAGE_SQL counts item by item, except that a
+      # posting list counts once.
       def measure_coverage(conn, idx, via_function: false)
-        lit = quote_literal(conn, idx)
-        sql = if via_function
-                "SELECT entries, leaf_pages, dead_items FROM #{IndexIntegrity.coverage_function.sub(/\(.*\)\z/, '')}(#{lit}::regclass)"
-              else
-                format(COVERAGE_SQL, idx: lit)
-              end
-        cov = run(conn, sql).first
-        return CoverageReading.unmeasured("bt_page_stats returned no rows for #{idx}") if cov.nil?
-
         table = index_table(conn, idx)
         return CoverageReading.unmeasured("could not resolve the table behind #{idx}") if table.nil?
 
-        rows = run(conn, format(HEAP_ROWS_SQL, table: quote_ident_qualified(table))).first
-        dead = run(conn, format(DEAD_TUPLES_SQL, table: quote_literal(conn, table))).first
+        lit = quote_literal(conn, idx)
+        table_sql = quote_ident_qualified(table)
+        cov = if via_function
+                fn = IndexIntegrity.coverage_function.sub(/\(.*\)\z/, '')
+                row = run(conn, "SELECT entries, leaf_pages, dead_items FROM #{fn}(#{lit}::regclass)").first
+                row && row.merge('entries' => row['entries'].to_i - [row['leaf_pages'].to_i - 1, 0].max,
+                                 'rows' => run(conn, format(HEAP_ROWS_SQL, table: table_sql)).first['rows'],
+                                 'duplicate_pairs' => nil)
+              else
+                run(conn, format(COVERAGE_SQL, idx: lit, table: table_sql)).first
+              end
+        return CoverageReading.unmeasured("the coverage measurement returned no rows for #{idx}") if cov.nil?
 
+        dead = run(conn, format(DEAD_TUPLES_SQL, table: quote_literal(conn, table))).first
         entries = cov['entries'].to_i
         leaf_pages = cov['leaf_pages'].to_i
         dead_items = cov['dead_items'].to_i
-        row_count = rows['rows'].to_i
+        row_count = cov['rows'].to_i
         dead_tuples = dead ? dead['dead_tuples'].to_i : 0
 
         CoverageReading.new(
           entries: entries, rows: row_count, leaf_pages: leaf_pages, dead_items: dead_items, dead_tuples: dead_tuples,
+          duplicate_pairs: cov['duplicate_pairs']&.to_i,
           verdict: coverage_verdict(entries: entries, rows: row_count, leaf_pages: leaf_pages,
                                     dead_items: dead_items, dead_tuples: dead_tuples)
         )
@@ -312,12 +345,20 @@ module ActiveRecord
         end
       end
 
+      # An ActiveRecord connection, a raw PG::Connection, or anything answering #query(sql) with
+      # row hashes (a mesh transport's psql session).
       def run(conn, sql)
-        conn.is_a?(PG::Connection) ? conn.exec(sql).to_a : conn.select_all(sql).to_a
+        if conn.is_a?(PG::Connection) then conn.exec(sql).to_a
+        elsif conn.respond_to?(:select_all) then conn.select_all(sql).to_a
+        else conn.query(sql).to_a
+        end
       end
 
       def quote_literal(conn, val)
-        conn.is_a?(PG::Connection) ? conn.escape_literal(val) : conn.quote(val)
+        if conn.is_a?(PG::Connection) then conn.escape_literal(val)
+        elsif conn.respond_to?(:quote) then conn.quote(val)
+        else "'#{val.to_s.gsub("'", "''")}'"
+        end
       end
 
       # Unwrap to the PG::Error under ActiveRecord's StatementInvalid to read SQLSTATE and DETAIL.

@@ -68,19 +68,19 @@ module ActiveRecord
       def normalize_constraint_def(text) = strip_global(text)
       def normalize_index_def(text)      = strip_global(text)
 
-      # bt_index_check(heapallindexed => false) passes on an EMPTY spanning index, and
-      # heapallindexed REFUSES on one (the root is storage-less; superuser hits the same error).
-      # So a passing structural check is not evidence of integrity here, and the generic layer
-      # must refuse to call this dialect healthy on that basis.
+      # bt_index_check(heapallindexed => false) passes on a HOLLOW spanning index (measured on
+      # 0.2.12: 300 rows missing, structural check clean). heapallindexed => true catches it on
+      # 0.2.12 but refused on earlier builds. So a passing structural check is not evidence of
+      # integrity here, and the generic layer must refuse to call this dialect healthy on that basis.
       def structural_check_sufficient? = false
 
       # The invariant: a unique index holding FEWER entries than its tree holds rows means those
       # rows are not indexed, so uniqueness is not enforced for them. There is no benign reading.
-      # The inverse (more entries than rows) means duplicate entries.
+      # Adjacent identical entries break the btree ordering invariant.
       #
-      # Both halves come from ONE statement, so they share one snapshot — readings taken minutes
-      # apart on a live corpus cannot be reconciled, and trying to do so has already produced two
-      # confident and conflicting claims about the same index.
+      # Measured by IndexIntegrity.measure_coverage, the one measure the nightly check uses too:
+      # two checkers counting differently gave one index two numbers. Entries and rows come from
+      # one statement, so they share one snapshot.
       def integrity_findings(conn, label:)
         unless self.class.truthy?(self.class.query_value(conn, PAGEINSPECT_SQL))
           return [unverifiable(label, 'pageinspect is not installed; the coverage invariant ' \
@@ -169,43 +169,19 @@ module ActiveRecord
         )
       end
 
-      # One statement, one snapshot. Excludes the high key bt_page_items reports on every
-      # non-rightmost leaf — omitting that correction reads high by ~one per leaf page, which on
-      # a real 7,460-leaf index was 7,459 phantom entries. Counts rows recursively: `count(*)
-      # FROM root` covers the whole inheritance/partition tree, and enumerating children by hand
-      # has twice missed a deep child holding most of the volume.
-      def measure(conn, label, index_name, root_name)
-        sql = <<~SQL
-          WITH leaf AS (
-            SELECT b, s.btpo_next
-              FROM generate_series(1, pg_relation_size('#{index_name}')/8192 - 1) b
-              CROSS JOIN LATERAL bt_page_stats('#{index_name}', b) s
-             WHERE s.type = 'l'
-          ), items AS (
-            SELECT l.b, l.btpo_next, i.itemoffset, i.data, i.ctid,
-                   lag(i.data) OVER (PARTITION BY l.b ORDER BY i.itemoffset) AS pd,
-                   lag(i.ctid) OVER (PARTITION BY l.b ORDER BY i.itemoffset) AS pc
-              FROM leaf l CROSS JOIN LATERAL bt_page_items('#{index_name}', l.b) i
-          )
-          SELECT count(*) FILTER (WHERE NOT (btpo_next <> 0 AND itemoffset = 1)) AS entries,
-                 count(*) FILTER (WHERE data = pd AND ctid = pc)                 AS duplicate_pairs,
-                 (SELECT count(*) FROM #{root_name})                             AS heap_rows
-            FROM items
-        SQL
+      def measure(conn, label, index_name, _root_name)
+        reading = IndexIntegrity.measure_coverage(conn, index_name)
+        where = "#{label}/#{index_name}"
+        return unverifiable(where, "#{index_name}: #{reading.summary}") if reading.unmeasured?
 
-        row = self.class.query_rows(conn, sql)&.first
-        return unverifiable(label, "#{index_name}: coverage measurement returned nothing") if row.nil?
-
-        entries  = fetch(row, 'entries').to_i
-        dups     = fetch(row, 'duplicate_pairs').to_i
-        rows     = fetch(row, 'heap_rows').to_i
-        where    = "#{label}/#{index_name}"
-
+        entries = reading.entries
+        rows = reading.rows
+        dups = reading.duplicate_pairs.to_i
         if entries < rows
           finding(:fail, where, "#{index_name}: #{rows - entries} of #{rows} rows are NOT indexed " \
                                 '— cross-child uniqueness is not enforced for them')
         elsif dups.positive?
-          finding(:fail, where, "#{index_name}: #{dups} duplicate index #{'entry'.pluralize(dups)} " \
+          finding(:fail, where, "#{index_name}: #{dups} duplicate index #{dups == 1 ? 'entry' : 'entries'} " \
                                 '— breaks the btree ordering invariant')
         else
           finding(:pass, where, "#{index_name}: #{entries} entries for #{rows} rows")

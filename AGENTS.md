@@ -34,8 +34,10 @@ The **load-bearing feature is the schema-dumper round-trip**: `db:schema:dump` m
 GLOBAL index and primary-key DDL, GLOBAL-aware index introspection and the dump round-trip,
 fork detection (`connection.progresql?` / `progresql_version`), cross-child FKs through a plain
 `add_foreign_key`, `VanillaDump` (a dumper mode that emits stock-PostgreSQL-compliant schema:
-`global: true` is dropped), and an `ActiveRecord::Mesh` dialect (`mesh_dialect.rb`, registered
-only when `active_record-mesh` is loaded, so neither gem depends on the other). Not built:
+`global: true` is dropped), GLOBAL index operations (`IndexIntegrity`, `GlobalIndexRebuild`,
+`VanillaSchemaBuilder` and their rake tasks), and the `ActiveRecord::Mesh` integration
+(`mesh_dialect.rb`, `mesh_index_integrity.rb`, loaded only when `active_record-mesh` is, so
+neither gem depends on the other). Not built:
 auto-placing GLOBAL/LOCAL from the inheritance and FK graph (the `TODO(agent)` in
 `schema_statements.rb`).
 

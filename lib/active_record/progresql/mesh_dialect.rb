@@ -138,12 +138,13 @@ module ActiveRecord
               '(ProgreSQL::VanillaDump), not a standalone emitter; exposing it here is pending'
       end
 
-      # The postgres:18 replay harness still lives in the application (vanilla_schema_builder.rb)
-      # and is pending transfer into this gem. Raising is correct until it is here: a stub that
-      # returned success would assert a proof that never ran.
-      def prove_schema(_path)
-        raise ::ActiveRecord::Mesh::Dialect::Unsupported,
-              'the vanilla schema proof harness has not yet moved into active_record-progresql'
+      # Replays a vanilla schema.rb into a scratch stock postgres:18 and pg_dumps the result beside
+      # it (schema.rb -> schema.sql): the proof that the DR can load it. Returns the SQL path;
+      # raises VanillaSchemaBuilder::Error when the proof fails. See VanillaSchemaBuilder.
+      def prove_schema(path)
+        output = path.to_s.sub(/\.rb\z/, '') + '.sql'
+        VanillaSchemaBuilder.build!(vanilla_schema_path: path.to_s, output_path: output)
+        output
       end
 
       # A spanning index is skipped by the planner outright (plancat.c) — rows live in the

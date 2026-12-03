@@ -59,6 +59,25 @@ Detection prefers the blessed `progresql_version()` function and falls back to t
 
 Plus: ✅ fork detection (`progresql?` / `progresql_version`); ✅ cross-child foreign keys verified to resolve through a plain `add_foreign_key` to a GLOBAL-referenced root (no new DSL).
 
+Operations on GLOBAL indexes:
+
+- `IndexIntegrity.check_node(conn, label)` checks every GLOBAL index's structure (amcheck) and
+  coverage (pageinspect leaf entries against the tree's rows): clean, corrupt, hollow, bloated,
+  unavailable, or coverage_unavailable, which never reads as clean. `bin/rails
+  progresql:index_integrity` runs it on this database. A role that is not a superuser measures
+  coverage through a SECURITY DEFINER wrapper the host creates and names in
+  `IndexIntegrity.coverage_function`.
+- `GlobalIndexRebuild` repairs a hollow index with one transaction-wrapped DROP + CREATE, foreign
+  keys dropped and re-added around it, verified by coverage: `bin/rails
+  progresql:rebuild_global_index INDEX=… [CONFIRM=1] [CONFIRM_CONSTRAINT=1]`. Operator-invoked
+  only. Never REINDEX a GLOBAL index below ProgreSQL 0.2.7: it rebuilds it empty.
+- `VanillaSchemaBuilder` proves a vanilla schema.rb by replaying it into a scratch stock
+  postgres:18 (Docker) and pg_dumping it: `bin/rails db:vanilla:dump db:vanilla:build`. The
+  replay command defaults to `bin/rails runner` (`VanillaSchemaBuilder.replay_command`).
+- With `active_record-mesh` loaded, `MeshIndexIntegrity` sweeps every mesh node and alarms through
+  the mesh's Sink (transitions, unmeasured indexes, unreachable or held peers); the host schedules
+  `record!(sweep)`.
+
 Introspection depends on ProgreSQL's `pg_index_is_global()` and `pg_index_global_columns()` functions (i.e. a build that reports `progresql_version()`).
 
 ## Development

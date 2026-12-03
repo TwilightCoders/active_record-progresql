@@ -189,10 +189,17 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
       expect { dialect.emit_schema_for(:mysql, StringIO.new) }.to raise_error(mesh::Unsupported)
     end
 
-    # Raising is correct while the harness still lives in the application: a stub returning
-    # success would assert a proof that never ran.
-    it 'refuses to claim a schema proof it cannot perform' do
-      expect { dialect.prove_schema('/tmp/schema.rb') }.to raise_error(mesh::Unsupported, /has not yet moved/)
+    it 'proves a schema through the vanilla replay harness, writing the SQL beside it' do
+      allow(ActiveRecord::ProgreSQL::VanillaSchemaBuilder).to receive(:build!)
+      expect(dialect.prove_schema('/x/vanilla_schema.rb')).to eq('/x/vanilla_schema.sql')
+      expect(ActiveRecord::ProgreSQL::VanillaSchemaBuilder).to have_received(:build!)
+        .with(vanilla_schema_path: '/x/vanilla_schema.rb', output_path: '/x/vanilla_schema.sql')
+    end
+
+    it 'never claims a proof that failed' do
+      builder = ActiveRecord::ProgreSQL::VanillaSchemaBuilder
+      allow(builder).to receive(:build!).and_raise(builder::Error, 'schema replay failed')
+      expect { dialect.prove_schema('/x/vanilla_schema.rb') }.to raise_error(builder::Error)
     end
   end
 end

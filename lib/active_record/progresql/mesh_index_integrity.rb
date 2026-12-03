@@ -197,6 +197,12 @@ module ActiveRecord
         sink.last_snapshot(source: SOURCE, op: HEARTBEAT_OP)
       end
 
+      def parse_time(value)
+        value.to_s.empty? ? nil : Time.parse(value.to_s)
+      rescue ArgumentError
+        nil
+      end
+
       # Fixes attached when read. Both are a human's: a health role created on the peer, or a
       # server image that ships pageinspect.
       def fix_for(alarm)
@@ -211,23 +217,25 @@ module ActiveRecord
 
       # Every open alarm, each with its own age: `checked_at` is the last run, but an alarm may be
       # from long before it. One first observed well before the latest run is marked `stale`.
+      # A heartbeat or alarm that carries no parseable time is undatable: its time and staleness
+      # read nil (unknown), never a raise, so a health endpoint reading this stays up.
       def last_summary(now: Time.now)
         hb = last_heartbeat
         return { checked_at: nil, healthy: nil, alarms: [], stale: nil } unless hb
 
-        checked_at = Time.parse(hb['recorded_at'].to_s)
+        checked_at = parse_time(hb['recorded_at'])
         alarms = sink.open_alarms(source: SOURCE).map do |details|
           a = details.transform_keys(&:to_sym)
-          observed = a[:first_observed_at] ? Time.parse(a[:first_observed_at]) : checked_at
-          a.merge(fix: fix_for(a), observed_at: observed.utc.iso8601, age_seconds: (now - observed).round,
-                  stale: observed < checked_at - STALE_AFTER)
-        end.sort_by { |a| a[:observed_at] }
+          observed = parse_time(a[:first_observed_at]) || checked_at
+          a.merge(fix: fix_for(a), observed_at: observed&.utc&.iso8601, age_seconds: observed && (now - observed).round,
+                  stale: observed && checked_at ? observed < checked_at - STALE_AFTER : nil)
+        end.sort_by { |a| a[:observed_at].to_s }
 
-        { checked_at: checked_at.utc.iso8601,
+        { checked_at: checked_at&.utc&.iso8601,
           healthy: alarms.empty?,
           warning: alarms.any? && alarms.all? { |a| WARNING_OPS.include?(a[:op]) },
           # At the top, so a summary-only reader cannot mistake an unrefreshed alarm for a current one.
-          stale: alarms.any? { |a| a[:stale] },
+          stale: checked_at ? alarms.any? { |a| a[:stale] } : nil,
           oldest_alarm_at: alarms.first&.dig(:observed_at),
           alarms: alarms }
       end

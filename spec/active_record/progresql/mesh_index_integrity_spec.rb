@@ -150,6 +150,23 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshIndexIntegrity', if: ARPG_MESH_SWEE
       expect(Time.parse(m.last_summary(now: now)[:alarms].sole[:observed_at])).to eq(now - 86_400)
     end
 
+    # Every heartbeat written before the cutover lacks recorded_at; a health endpoint reads this.
+    it 'reads a heartbeat with no recorded_at as undated, never raising' do
+      sink.snapshot!(source: m::SOURCE, op: m::HEARTBEAT_OP, now: now,
+                     details: { 'verdicts' => [], 'peers_unreachable' => [], 'holds' => [] })
+      sink.event!(source: m::SOURCE, op: m::HOLLOW_OP, handled: false, now: now, result: 'h',
+                  details: { 'node' => 'local', 'index' => 'data_pkey', 'alarm_key' => 'local|data_pkey' })
+
+      summary = m.last_summary(now: now)
+      expect(summary).to include(checked_at: nil, healthy: false, stale: nil)
+      expect(summary[:alarms].sole).to include(observed_at: nil, age_seconds: nil, stale: nil)
+    end
+
+    it 'reads an unparseable recorded_at as undated' do
+      sink.snapshot!(source: m::SOURCE, op: m::HEARTBEAT_OP, now: now, details: { 'recorded_at' => 'garbage' })
+      expect(m.last_summary(now: now)).to include(checked_at: nil, healthy: true, stale: nil)
+    end
+
     it 'is not stale when nothing is wrong' do
       m.record!(result(alarms: []), now: now)
       expect(m.last_summary(now: now)).to include(healthy: true, stale: false)

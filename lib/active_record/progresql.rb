@@ -36,6 +36,9 @@ module ActiveRecord
 end
 
 require_relative 'progresql/vanilla_dump'
+require_relative 'progresql/index_integrity'
+require_relative 'progresql/global_index_rebuild'
+require_relative 'progresql/vanilla_schema_builder'
 require_relative 'progresql/connection_adapters/index_definition'
 require_relative 'progresql/connection_adapters/primary_key_definition'
 require_relative 'progresql/connection_adapters/postgresql/detection'
@@ -69,5 +72,6 @@ end
 # ActiveRecord::Mesh dialect — registered only when the mesh gem is loaded, so neither gem
 # depends on the other. Must come after VanillaDump and Detection are defined.
 require_relative 'progresql/mesh_dialect' if defined?(ActiveRecord::Mesh::Dialect)
+require_relative 'progresql/mesh_index_integrity' if defined?(ActiveRecord::Mesh::PeerDirectory)
 
 require_relative 'progresql/railtie' if defined?(Rails::Railtie)

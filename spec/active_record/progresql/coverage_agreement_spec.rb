@@ -109,4 +109,51 @@ RSpec.describe 'GLOBAL index coverage: one measure for the doctor and the nightl
     integrity.coverage_function = nil
     conn.execute('DROP FUNCTION IF EXISTS public.spec_index_coverage(regclass)')
   end
+
+  # The doctor reads a peer as a role that is not a superuser; pageinspect refuses it, so it must
+  # measure through the host's wrapper exactly as the nightly check does.
+  context 'as a role that is not a superuser' do
+    before do
+      build_tree(5_000)
+      conn.execute(<<~SQL)
+        DROP ROLE IF EXISTS cov_probe; CREATE ROLE cov_probe;
+        GRANT SELECT ON cov_root, cov_a, cov_b TO cov_probe;
+        CREATE OR REPLACE FUNCTION public.spec_index_coverage(idx regclass)
+        RETURNS TABLE (entries bigint, leaf_pages bigint, dead_items bigint) LANGUAGE sql SECURITY DEFINER AS $$
+          SELECT coalesce(sum(s.live_items), 0)::bigint, count(*)::bigint, coalesce(sum(s.dead_items), 0)::bigint
+            FROM generate_series(1, pg_relation_size(idx) / 8192 - 1) b
+           CROSS JOIN LATERAL bt_page_stats(idx::text, b) s WHERE s.type = 'l'
+        $$;
+        REVOKE ALL ON FUNCTION public.spec_index_coverage(regclass) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.spec_index_coverage(regclass) TO cov_probe;
+      SQL
+    end
+
+    after do
+      conn.execute('RESET ROLE')
+      integrity.coverage_function = nil
+      conn.execute('DROP FUNCTION IF EXISTS public.spec_index_coverage(regclass); DROP TABLE IF EXISTS cov_root CASCADE; DROP ROLE IF EXISTS cov_probe')
+    end
+
+    def as_probe
+      conn.execute('SET ROLE cov_probe')
+      yield
+    ensure
+      conn.execute('RESET ROLE')
+    end
+
+    it 'measures through the wrapper in the doctor, as in the nightly' do
+      integrity.coverage_function = 'public.spec_index_coverage(regclass)'
+      as_probe do
+        expect(doctor_message).to eq('cov_root_pkey: 5000 entries for 5000 rows')
+        expect(nightly_entries).to eq(5000)
+      end
+    end
+
+    it 'names the role and the missing wrapper when it cannot measure' do
+      as_probe do
+        expect(doctor_message).to include('must be superuser', 'measured as role cov_probe', 'no coverage_function is set')
+      end
+    end
+  end
 end

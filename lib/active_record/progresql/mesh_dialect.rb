@@ -85,7 +85,10 @@ module ActiveRecord
           return [unverifiable(label, 'could not enumerate spanning indexes')]
         end
 
-        indexes.map { |index_name| measure(conn, label, index_name) }
+        # A peer is read through a role that is not a superuser, which pageinspect refuses; the
+        # host's SECURITY DEFINER wrapper measures for it, as it does for the nightly check.
+        via_function = IndexIntegrity.coverage_function_usable?(conn)
+        indexes.map { |index_name| measure(conn, label, index_name, via_function) }
       end
 
       # A rebuild, and nothing else. Deliberately not executable from here: the auto-REINDEX
@@ -157,6 +160,18 @@ module ActiveRecord
 
       def strip_global(text) = text.is_a?(String) ? text.sub(/\s+GLOBAL\z/, '') : text
 
+      # Names the role and route, so an unmeasured index says what to grant to whom.
+      def measured_as(conn, via_function)
+        role = IndexIntegrity.send(:run, conn, 'SELECT current_user AS role').first&.fetch('role', nil)
+        route = if via_function then "through #{IndexIntegrity.coverage_function}"
+                elsif IndexIntegrity.coverage_function then "#{IndexIntegrity.coverage_function} is missing or not executable by this role"
+                else 'directly; no coverage_function is set'
+                end
+        "measured as role #{role || '?'}, #{route}"
+      rescue StandardError
+        'measuring role unknown'
+      end
+
       def unverifiable(label, reason)
         ::ActiveRecord::Mesh::Dialect::Finding.new(
           severity: :unverifiable, where: label, message: reason,
@@ -164,10 +179,10 @@ module ActiveRecord
         )
       end
 
-      def measure(conn, label, index_name)
-        reading = IndexIntegrity.measure_coverage(conn, index_name)
+      def measure(conn, label, index_name, via_function)
+        reading = IndexIntegrity.measure_coverage(conn, index_name, via_function: via_function)
         where = "#{label}/#{index_name}"
-        return unverifiable(where, "#{index_name}: #{reading.summary}") if reading.unmeasured?
+        return unverifiable(where, "#{index_name}: #{reading.summary} (#{measured_as(conn, via_function)})") if reading.unmeasured?
 
         entries = reading.entries
         rows = reading.rows

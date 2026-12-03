@@ -297,7 +297,8 @@ module ActiveRecord
       end
 
       def check_index(conn, label, idx)
-        run(conn, "SELECT bt_index_check(quote_ident(#{quote_literal(conn, idx)})::regclass)")
+        # In FROM, so the void result is a row rather than a column ActiveRecord cannot type.
+        run(conn, "SELECT 1 AS checked FROM bt_index_check(quote_ident(#{quote_literal(conn, idx)})::regclass)")
         Verdict.new(node: label, index: idx, state: 'clean', message: nil)
       rescue StandardError => e
         pg_err = pg_error_of(e)

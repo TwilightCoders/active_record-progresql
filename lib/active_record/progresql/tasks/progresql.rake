@@ -106,7 +106,7 @@ end
 
 namespace :db do
   namespace :vanilla do
-    desc "Dump the current schema with GLOBAL stripped (loadable on stock PostgreSQL) to db/vanilla_schema.rb."
+    desc "Dump the current schema with GLOBAL stripped (loadable on stock PostgreSQL) to VanillaSchemaBuilder.schema_path (default db/vanilla_schema.rb)."
     task dump: :environment do
       require "stringio"
 
@@ -115,7 +115,7 @@ namespace :db do
         ActiveRecord::SchemaDumper.dump(ActiveRecord::Base.connection_pool, io)
       end
 
-      path = ENV["VANILLA_SCHEMA"].presence || Rails.root.join("db/vanilla_schema.rb")
+      path = ENV["VANILLA_SCHEMA"].presence || Rails.root.join(ActiveRecord::ProgreSQL::VanillaSchemaBuilder.schema_path)
       File.write(path, io.string)
       puts "wrote #{path} (#{io.string.lines.count} lines, #{io.string.scan(/create_table/).size} tables)"
       abort "db:vanilla:dump produced a schema that still contains GLOBAL — VanillaDump did not fully suppress it" if io.string.match?(/\bGLOBAL\b/)
@@ -123,8 +123,8 @@ namespace :db do
 
     desc <<~DESC
       Proves db/vanilla_schema.rb actually works: loads it into a scratch stock postgres:18
-      (Docker, torn down after), then pg_dumps the result to db/vanilla_schema.sql
-      (VANILLA_SQL=path overrides; VANILLA_SCHEMA=path for the input).
+      (Docker, torn down after), then pg_dumps the result to VanillaSchemaBuilder.sql_path
+      (default db/vanilla_schema.sql; VANILLA_SQL=path overrides, VANILLA_SCHEMA=path for the input).
 
       Requires: `docker` on PATH, db/vanilla_schema.rb already generated (run db:vanilla:dump first).
     DESC
@@ -132,8 +132,8 @@ namespace :db do
       builder = ActiveRecord::ProgreSQL::VanillaSchemaBuilder
       begin
         builder.build!(
-          vanilla_schema_path: ENV["VANILLA_SCHEMA"].presence || Rails.root.join("db/vanilla_schema.rb"),
-          output_path: ENV["VANILLA_SQL"].presence || Rails.root.join("db/vanilla_schema.sql")
+          vanilla_schema_path: ENV["VANILLA_SCHEMA"].presence || Rails.root.join(ActiveRecord::ProgreSQL::VanillaSchemaBuilder.schema_path),
+          output_path: ENV["VANILLA_SQL"].presence || Rails.root.join(builder.sql_path)
         )
       rescue builder::Error => e
         abort(e.message)

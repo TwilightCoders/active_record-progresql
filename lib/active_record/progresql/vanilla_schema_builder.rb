@@ -30,6 +30,13 @@ module ActiveRecord
         attr_writer :container_prefix
   
         def container_prefix = @container_prefix || "progresql_vanilla_schema_scratch"
+
+        # Where db:vanilla:dump writes the vanilla schema.rb and db:vanilla:build writes the
+        # proven SQL, relative to the app root. VANILLA_SCHEMA= and VANILLA_SQL= override per run.
+        attr_writer :schema_path, :sql_path
+
+        def schema_path = @schema_path || "db/vanilla_schema.rb"
+        def sql_path = @sql_path || "db/vanilla_schema.sql"
       end
   
       IMAGE = "postgres:18"

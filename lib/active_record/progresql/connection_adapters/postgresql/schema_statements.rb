@@ -151,6 +151,36 @@ module ActiveRecord
             end
           end
 
+          # GLOBAL-aware unique-constraint introspection. Stock #unique_constraints names columns
+          # from pg_constraint.conkey, which on a GLOBAL constraint also holds the internal partseq
+          # discriminator (tableoid), and has no notion of GLOBAL: `UNIQUE (id) GLOBAL` dumped as
+          # `t.unique_constraint ["id", "tableoid"]`, which reloads as a LOCAL constraint. A GLOBAL
+          # one takes its columns from pg_index_global_columns(conindid) and carries `global: true`.
+          def unique_constraints(table_name)
+            constraints = super
+            return constraints unless progresql?
+
+            scope = quoted_scope(table_name)
+            global = query(<<~SQL, 'SCHEMA').to_h { |name, cols| [name, decode_string_array(cols)] }
+              SELECT c.conname, pg_index_global_columns(c.conindid)
+              FROM pg_constraint c
+              JOIN pg_class t ON t.oid = c.conrelid
+              JOIN pg_namespace n ON n.oid = t.relnamespace
+              WHERE c.contype = 'u'
+                AND pg_index_is_global(c.conindid)
+                AND t.relname = #{scope[:name]}
+                AND n.nspname = #{scope[:schema]}
+            SQL
+            return constraints if global.empty?
+
+            constraints.map do |uc|
+              next uc unless global.key?(uc.name)
+
+              columns = global[uc.name].map { |c| unquote_pg_identifier(c) }
+              uc.class.new(uc.table_name, columns, uc.options.merge(global: true))
+            end
+          end
+
           # Make `global:` a recognized primary-key option so `create_table` accepts it and
           # routes it to TableDefinition#set_primary_key (which our TableDefinition extension
           # turns into a table-level PRIMARY KEY (...) GLOBAL). Without this, create_table's

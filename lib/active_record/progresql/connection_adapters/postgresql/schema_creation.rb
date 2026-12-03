@@ -21,6 +21,14 @@ module ActiveRecord
             sql
           end
 
+          # `UNIQUE (...) [DEFERRABLE ...] GLOBAL`: GLOBAL follows ConstraintAttributeSpec, so it
+          # is the last token here too.
+          def visit_UniqueConstraintDefinition(o)
+            sql = super
+            sql = "#{sql} GLOBAL" if o.options[:global]
+            sql
+          end
+
           def visit_PrimaryKeyDefinition(o)
             sql = super
             sql = "#{sql} GLOBAL" if o.respond_to?(:global?) && o.global?

@@ -30,6 +30,28 @@ module ActiveRecord
             parts
           end
 
+          # A GLOBAL unique constraint keeps `global: true` (dropped in a vanilla dump).
+          # Mirrors ActiveRecord 8.1's PostgreSQL #unique_constraints_in_create; re-sync on AR
+          # upgrades. Prepended onto the PostgreSQL dumper, which defines it.
+          module UniqueConstraints
+            private
+
+            def unique_constraints_in_create(table, stream)
+              unique_constraints = @connection.unique_constraints(table)
+              return if unique_constraints.empty?
+
+              statements = unique_constraints.map do |uc|
+                parts = [uc.column.inspect]
+                parts << "nulls_not_distinct: #{uc.nulls_not_distinct.inspect}" if uc.nulls_not_distinct
+                parts << "deferrable: #{uc.deferrable.inspect}" if uc.deferrable
+                parts << "name: #{uc.name.inspect}" if uc.export_name_on_schema_dump?
+                parts << 'global: true' if uc.options[:global] && !ActiveRecord::ProgreSQL::VanillaDump.enabled?
+                "    t.unique_constraint #{parts.join(', ')}"
+              end
+              stream.puts statements.sort.join("\n")
+            end
+          end
+
           # #22: VanillaDump mode — see lib/active_record/progresql/vanilla_dump.rb for the
           # translation itself. Only intercepts when both the mode is on AND the connection is
           # actually a ProgreSQL fork (a plain PostgreSQL connection has nothing to translate,

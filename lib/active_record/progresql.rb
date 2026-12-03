@@ -67,6 +67,8 @@ ActiveSupport.on_load(:active_record) do
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::TableDefinition)
   ActiveRecord::SchemaDumper
     .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaDumper)
+  ActiveRecord::ConnectionAdapters::PostgreSQL::SchemaDumper
+    .prepend(ActiveRecord::ProgreSQL::ConnectionAdapters::PostgreSQL::SchemaDumper::UniqueConstraints)
 end
 
 # ActiveRecord::Mesh dialect — registered only when the mesh gem is loaded, so neither gem

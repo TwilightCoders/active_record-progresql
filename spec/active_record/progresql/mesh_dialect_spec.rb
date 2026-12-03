@@ -83,12 +83,13 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
   end
 
   describe 'integrity_findings' do
-    let(:indexes) { [{ 'index_name' => 'data_pkey', 'root_name' => 'data' }] }
+    let(:indexes) { [{ 'indexname' => 'data_pkey' }] }
 
     # The rows IndexIntegrity.measure_coverage reads: the index's table, the one-statement
     # coverage count, and dead tuples.
     def measured(entries:, rows:, duplicate_pairs: 0)
-      { 'pg_index_is_global' => indexes,
+      { "to_regproc('pg_catalog.pg_index_is_global')" => [{ 'present' => 't' }],
+        'pg_index_is_global(i.indexrelid)' => indexes,
         'indrelid::regclass::text AS tbl' => [{ 'tbl' => 'data' }],
         'duplicate_pairs' => [{ 'entries' => entries, 'leaf_pages' => 10, 'dead_items' => 0,
                                 'duplicate_pairs' => duplicate_pairs, 'rows' => rows }],
@@ -183,9 +184,10 @@ RSpec.describe 'ActiveRecord::ProgreSQL::MeshDialect', if: ARPG_MESH_LOADED do
     # Any unused-index heuristic must exclude these: dropping one removes cross-child uniqueness
     # and, because nothing ever read it, no query gets slower to warn you.
     it 'reports spanning indexes as planner-invisible' do
-      conn = fake_conn({}, 'pg_index_is_global' => [
-                         { 'index_name' => 'data_pkey', 'root_name' => 'data' },
-                         { 'index_name' => 'entity_id_global', 'root_name' => 'entity' }
+      conn = fake_conn({}, "to_regproc('pg_catalog.pg_index_is_global')" => [{ 'present' => 't' }],
+                           'pg_index_is_global(i.indexrelid)' => [
+                         { 'indexname' => 'data_pkey' },
+                         { 'indexname' => 'entity_id_global' }
                        ])
       expect(dialect.planner_invisible_indexes(conn)).to eq(%w[data_pkey entity_id_global])
     end

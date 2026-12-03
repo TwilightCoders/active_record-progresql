@@ -31,14 +31,6 @@ module ActiveRecord
       # absent on at least one production fork build, and everything needed is in pageinspect.
       PAGEINSPECT_SQL = "SELECT to_regproc('bt_page_stats') IS NOT NULL"
 
-      SPANNING_INDEXES_SQL = <<~SQL.freeze
-        SELECT i.indexrelid::regclass::text AS index_name,
-               i.indrelid::regclass::text   AS root_name
-          FROM pg_index i
-         WHERE pg_index_is_global(i.indexrelid)
-         ORDER BY 1
-      SQL
-
       class << self
         def detect?(conn)
           truthy?(query_value(conn, PROBE_SQL))
@@ -87,10 +79,13 @@ module ActiveRecord
                                       'cannot be measured on this node')]
         end
 
-        indexes = self.class.query_rows(conn, SPANNING_INDEXES_SQL)
-        return [unverifiable(label, 'could not enumerate spanning indexes')] if indexes.nil?
+        indexes = begin
+          IndexIntegrity.discover_global_indexes(conn)
+        rescue IndexIntegrity::DiscoveryFailed
+          return [unverifiable(label, 'could not enumerate spanning indexes')]
+        end
 
-        indexes.map { |row| measure(conn, label, fetch(row, 'index_name'), fetch(row, 'root_name')) }
+        indexes.map { |index_name| measure(conn, label, index_name) }
       end
 
       # A rebuild, and nothing else. Deliberately not executable from here: the auto-REINDEX
@@ -153,14 +148,14 @@ module ActiveRecord
       # heuristic must exclude these: dropping one silently removes cross-child uniqueness, and
       # because the planner never read it, no query gets slower to warn you.
       def planner_invisible_indexes(conn)
-        (self.class.query_rows(conn, SPANNING_INDEXES_SQL) || []).map { |r| fetch(r, 'index_name') }
+        IndexIntegrity.discover_global_indexes(conn)
+      rescue IndexIntegrity::DiscoveryFailed
+        []
       end
 
       private
 
       def strip_global(text) = text.is_a?(String) ? text.sub(/\s+GLOBAL\z/, '') : text
-
-      def fetch(row, key) = row[key] || row[key.to_sym]
 
       def unverifiable(label, reason)
         ::ActiveRecord::Mesh::Dialect::Finding.new(
@@ -169,7 +164,7 @@ module ActiveRecord
         )
       end
 
-      def measure(conn, label, index_name, _root_name)
+      def measure(conn, label, index_name)
         reading = IndexIntegrity.measure_coverage(conn, index_name)
         where = "#{label}/#{index_name}"
         return unverifiable(where, "#{index_name}: #{reading.summary}") if reading.unmeasured?

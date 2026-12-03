@@ -249,4 +249,41 @@ RSpec.describe ActiveRecord::ProgreSQL::IndexIntegrity do
       expect(verdict.state).to eq('coverage_unavailable')
     end
   end
+
+  # Discovery asks the fork, never the definition's text: a name, a partial index's predicate or
+  # a comment can say GLOBAL without the index being one.
+  describe '.discover_global_indexes on a real ProgreSQL tree', :progresql do
+    let(:conn) { ActiveRecord::Base.connection }
+
+    before do
+      conn.execute(<<~SQL)
+        DROP TABLE IF EXISTS gd_root CASCADE;
+        CREATE TABLE gd_root (id integer NOT NULL, note text, PRIMARY KEY (id) GLOBAL);
+        CREATE TABLE gd_child () INHERITS (gd_root);
+        CREATE INDEX "gd_note GLOBAL" ON gd_child (note);
+        CREATE INDEX gd_partial ON gd_child (id) WHERE note = ' GLOBAL';
+        CREATE INDEX gd_commented ON gd_child (note);
+        COMMENT ON INDEX gd_commented IS 'not a GLOBAL index';
+      SQL
+    end
+
+    after { conn.execute('DROP TABLE IF EXISTS gd_root CASCADE') }
+
+    it 'finds the GLOBAL index and none that merely say GLOBAL' do
+      found = described_class.discover_global_indexes(conn).grep(/\Agd_/)
+      expect(found).to eq(['gd_root_pkey'])
+
+      # The text match it replaced claimed two of the impostors.
+      like = conn.select_values("SELECT indexname FROM pg_indexes WHERE indexdef LIKE '% GLOBAL%' AND indexname LIKE 'gd_%'")
+      expect(like).to include('gd_note GLOBAL', 'gd_partial')
+    end
+  end
+
+  describe '.discover_global_indexes on a server without the fork' do
+    it 'finds none, rather than failing, when pg_index_is_global does not exist' do
+      conn = double('vanilla')
+      allow(described_class).to receive(:run).with(conn, described_class::GLOBAL_FUNCTION_SQL).and_return([{ 'present' => 'f' }])
+      expect(described_class.discover_global_indexes(conn)).to eq([])
+    end
+  end
 end

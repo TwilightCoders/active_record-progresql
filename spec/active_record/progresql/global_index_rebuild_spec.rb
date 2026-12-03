@@ -139,6 +139,7 @@ RSpec.describe ActiveRecord::ProgreSQL::GlobalIndexRebuild do
 
     before do
       conn.execute(<<~SQL)
+        CREATE EXTENSION IF NOT EXISTS pageinspect;
         DROP TABLE IF EXISTS gr_ref, gr_root CASCADE;
         CREATE TABLE gr_root (id integer NOT NULL);
         CREATE TABLE gr_child () INHERITS (gr_root);

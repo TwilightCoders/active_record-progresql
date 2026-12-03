@@ -27,7 +27,16 @@ module ActiveRecord
       # Discovery failing must surface, never read as "no indexes, no problems".
       DiscoveryFailed = Class.new(StandardError)
 
-      GLOBAL_INDEXES_SQL = "SELECT indexname FROM pg_indexes WHERE indexdef LIKE '% GLOBAL%'"
+      # The fork's own answer, never a text match on the definition: a name, or a partial index's
+      # predicate, can say GLOBAL. Names unquoted, as alarms are keyed. A server without the
+      # function (vanilla PostgreSQL) cannot hold a GLOBAL index at all.
+      GLOBAL_FUNCTION_SQL = "SELECT to_regproc('pg_catalog.pg_index_is_global') IS NOT NULL AS present"
+      GLOBAL_INDEXES_SQL = <<~SQL.freeze
+        SELECT c.relname AS indexname
+          FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+         WHERE pg_index_is_global(i.indexrelid)
+         ORDER BY 1
+      SQL
       INSUFFICIENT_PRIVILEGE = '42501'
 
       # Damaged states. `unavailable` is not one: being unable to look is not evidence of damage.
@@ -314,8 +323,11 @@ module ActiveRecord
       end
 
       # An empty result means the node has no GLOBAL indexes (a vanilla DR); a caller with a
-      # baseline cross-checks it.
+      # baseline cross-checks it. The one discovery for this check and the doctor's alike.
       def discover_global_indexes(conn)
+        present = run(conn, GLOBAL_FUNCTION_SQL).first&.fetch('present', nil)
+        return [] unless [true, 't'].include?(present)
+
         run(conn, GLOBAL_INDEXES_SQL).map { |r| r['indexname'] }
       rescue StandardError => e
         raise DiscoveryFailed, e.message.lines.first.to_s.strip

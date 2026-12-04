@@ -39,6 +39,16 @@ module PGTestConnection
     password: ENV['PGPASSWORD']
   }.compact.freeze
 
+  # CI sets ARPG_REQUIRE_PROGRESQL=1: a run that cannot reach a ProgreSQL server then FAILS
+  # instead of skipping, because a green run in which every database spec skipped tested nothing.
+  def self.required? = ENV['ARPG_REQUIRE_PROGRESQL'] == '1'
+
+  def self.unusable!(example, why)
+    raise why if required?
+
+    example.skip(why)
+  end
+
   def self.available?
     return @available if defined?(@available)
 
@@ -63,14 +73,16 @@ RSpec.configure do |config|
   config.shared_context_metadata_behavior = :apply_to_host_groups
 
   config.before(:each, :db) do
-    skip 'PostgreSQL connection unavailable' unless PGTestConnection.available?
+    PGTestConnection.unusable!(self, 'PostgreSQL connection unavailable') unless PGTestConnection.available?
   end
 
   # `:progresql` specs execute fork-only DDL (GLOBAL spanning indexes), so they need a
   # real ProgreSQL build, not vanilla PostgreSQL. Skipped otherwise. Point the suite at a
   # fork cluster via PGHOST/PGPORT/PGDATABASE to run them.
   config.before(:each, :progresql) do
-    skip 'PostgreSQL connection unavailable' unless PGTestConnection.available?
-    skip 'requires a ProgreSQL fork build (vanilla PostgreSQL connected)' unless ActiveRecord::Base.connection.progresql?
+    PGTestConnection.unusable!(self, 'PostgreSQL connection unavailable') unless PGTestConnection.available?
+    unless ActiveRecord::Base.connection.progresql?
+      PGTestConnection.unusable!(self, 'requires a ProgreSQL fork build (vanilla PostgreSQL connected)')
+    end
   end
 end

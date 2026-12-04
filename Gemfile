@@ -6,7 +6,13 @@ gemspec
 # Use the local checkout when it's present (it carries Rails 8.1 compatibility ahead of the
 # published gem); otherwise fall back to the gemspec's development dependency.
 mti_path = File.expand_path('../active_record-mti', __dir__)
-gem 'active_record-mti', path: mti_path if File.directory?(mti_path)
+if File.directory?(mti_path)
+  gem 'active_record-mti', path: mti_path
+else
+  # The published active_record-mti predates Rails 8.1 (its create_table override breaks there),
+  # so a checkout without the sibling (CI) takes its develop branch.
+  gem 'active_record-mti', git: 'https://github.com/TwilightCoders/active_record-mti.git', branch: 'develop'
+end
 
 # Co-developed sibling: active_record-mesh owns the generic multi-master machinery; this gem
 # registers the ProgreSQL dialect into it (mesh_dialect.rb). Neither gem depends on the other
